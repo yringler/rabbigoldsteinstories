@@ -8,6 +8,10 @@
  *   - a track that fails to load is skipped after 8 s; three failures in a row pause with a note;
  *   - a pinned snapshot of the playlist, written every 10 s and on pause/pagehide (resume);
  *   - Media Session: artwork, album "Quiet Night · tonight", ±15/30 s, position in the track.
+ * A playlist that carries `hls` plays as one HLS stream (docs/design/hls.md §6), so a locked tablet
+ * never has to start a new source at a story boundary. The player keeps the track model in stream
+ * mode (index/position/duration per story), so the rules above run unchanged on top of it; a stream
+ * that fails falls back to the MP3 queue at the same story and position (H12).
  */
 import { getAiAudio, Player, type Track } from "@goldstein/player";
 import type { Playlist } from "@goldstein/playlists";
@@ -127,8 +131,10 @@ export class BedtimePlayer extends Player {
       this.intentionalPause = false;
       const t = this.current;
       // The #t=start,end media fragment pauses the element at end_sec: that is the track's end.
+      // (Queue mode only: in stream mode currentTime is stream time and the player advances itself.)
       if (
         !intentional &&
+        this.state().mode === "queue" &&
         t?.end_sec !== undefined &&
         el.currentTime >= t.end_sec - 0.6 &&
         (this.phase === "playing" || this.phase === "loading")
@@ -219,8 +225,13 @@ export class BedtimePlayer extends Player {
     this.startedPlaying = false;
     this.armWatchdog();
     this.trackStartedAt = Date.now();
-    const p = this.load(this.toTracks(playlist), index, true);
-    this.seek(position);
+    const tracks = this.toTracks(playlist);
+    let p: Promise<void>;
+    if (playlist.hls) p = this.setStream(playlist.hls, tracks, index, position);
+    else {
+      p = this.load(tracks, index, true);
+      this.seek(position);
+    }
     this.startTicking();
     await p;
     this.save(true);
@@ -280,7 +291,8 @@ export class BedtimePlayer extends Player {
     this.cancelFade();
     this.el.volume = 1;
     if (this.phase === "ended" || this.phase === "asleep") this.armTimer();
-    this.setPhase("loading");
+    // A jump inside a playing stream is a seek: no new `playing` event would end "loading".
+    if (this.state().mode === "queue" || this.el.paused) this.setPhase("loading");
     await this.goTo(index, true);
     this.seek(0);
     this.afterTrackChange();
@@ -327,8 +339,9 @@ export class BedtimePlayer extends Player {
     if (this.holdAtBoundary) {
       this.holdAtBoundary = false;
       this.hardStopAt = null;
-      await this.goTo(s.index + 1, false);
+      // Pause first: a paused stream rewinds to the next story's start, one still playing would not.
       this.stopAudio();
+      await this.goTo(s.index + 1, false);
       this.sleepDeadline = null;
       this.pausedRemaining = null;
       this.setPhase("asleep");
@@ -348,6 +361,7 @@ export class BedtimePlayer extends Player {
         id: i.id,
         title: i.title,
         // Media fragment (bedtime.md §1): the browser fetches from start_sec and stops at end_sec.
+        // Also the MP3 fallback of stream mode, which then behaves exactly like the queue path.
         url: `${i.audio_url}#t=${i.start_sec},${i.end_sec}`,
         // The AI-improved copy has the same duration, so the same fragment applies.
         ...(i.clean_audio_url
@@ -364,6 +378,13 @@ export class BedtimePlayer extends Player {
 
   private afterTrackChange(): void {
     this.trackStartedAt = Date.now();
+    // In a stream a new story is a seek in a source that already plays: the 8 s load rule is for
+    // the stream as a whole (onTrackError), and a later stall just waits, as mid-story.
+    if (this.state().mode === "stream") {
+      this.save(true);
+      this.notify();
+      return;
+    }
     this.startedPlaying = false;
     if (!this.el.paused || this.phase === "loading") this.armWatchdog();
     this.save(true);
@@ -457,6 +478,11 @@ export class BedtimePlayer extends Player {
 
   private onTrackError(): void {
     if (!this.playlist || this.phase === "error") return;
+    // The player handles stream errors itself (H12), so only the watchdog gets here in stream mode.
+    if (this.state().mode === "stream") {
+      void this.streamToMp3();
+      return;
+    }
     const wait = Math.max(0, this.trackStartedAt + SKIP_AFTER_MS - Date.now());
     const index = this.state().index;
     this.clearWatchdog();
@@ -479,6 +505,19 @@ export class BedtimePlayer extends Player {
         this.save(true, true);
       }
     }, wait);
+  }
+
+  /**
+   * A stream that hasn't started after 8 s (H12, in place of skipping a story): play the same story
+   * from its MP3 at the same position; that track then gets the usual 8 s rule.
+   */
+  private async streamToMp3(): Promise<void> {
+    const { queue, index, position } = this.state();
+    this.trackStartedAt = Date.now();
+    this.startedPlaying = false;
+    this.armWatchdog();
+    await this.load([...queue], index, true);
+    this.seek(position);
   }
 
   /** Pause without it counting as the end of a track. */

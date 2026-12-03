@@ -3,7 +3,7 @@
  * visit, living inside #kp (transition:persist), so navigation never interrupts playback. The audio
  * element only ever talks to the media host through its own range requests: no fetch, no Web Audio.
  */
-import { Player, type PlayerState, type Track } from "@goldstein/player";
+import { Player, type PlayerState, type StreamSource, type Track } from "@goldstein/player";
 import type { KidChapter } from "../lib/chapters.ts";
 import { clock } from "../lib/kinds.ts";
 import { groupInfo } from "../lib/queue.ts";
@@ -26,6 +26,8 @@ export class KidsPlayer {
   private readonly root: HTMLElement;
   private readonly sheet: HTMLDialogElement;
   private source = "";
+  /** The HLS stream of the playlist last started (saved with the queue while in stream mode). */
+  private stream: StreamSource | null = null;
   private extra: ItemExtra | null = null;
   private extraFor = "";
   private last: PlayerState | null = null;
@@ -93,6 +95,17 @@ export class KidsPlayer {
       this.source = req.source ?? "";
     }
     this.player.stopAfterCurrent(false);
+    // A whole edition playlist plays as one HLS stream when it has one (docs/design/hls.md §6). The
+    // stream's offsets cover every item, so it is used only when the queue was not cut short.
+    this.stream =
+      req.mode === "replace" && queue.length === req.tracks.length ? (req.stream ?? null) : null;
+    if (this.stream) {
+      const t = queue[index];
+      const at = req.at === undefined || !t ? undefined : req.at - (t.start_sec ?? 0);
+      await this.player.setStream(this.stream, queue, index, at);
+      this.persist();
+      return;
+    }
     await this.player.load(queue, index, true);
     if (req.at !== undefined) {
       const t = this.player.current;
@@ -256,12 +269,20 @@ export class KidsPlayer {
     const q = S.getSavedQueue();
     if (!q) return;
     this.source = q.source;
-    void this.player.load(q.tracks, Math.min(Math.max(0, q.index), q.tracks.length - 1), false);
+    const index = Math.min(Math.max(0, q.index), q.tracks.length - 1);
+    this.stream = q.stream ?? null;
+    // An old edition's stream may be gone by now: a 404 drops the player to the MP3 queue (H12).
+    if (this.stream) void this.player.setStream(this.stream, q.tracks, index, undefined, false);
+    else void this.player.load(q.tracks, index, false);
   }
 
   private persist(): void {
     const s = this.player.state();
-    S.saveQueue(s.index < 0 ? null : { tracks: [...s.queue], index: s.index, source: this.source });
+    if (s.index < 0) return S.saveQueue(null);
+    const q: S.SavedQueue = { tracks: [...s.queue], index: s.index, source: this.source };
+    // Queue edits and stream failures leave stream mode: then only the MP3 queue is saved.
+    if (s.mode === "stream" && this.stream) q.stream = this.stream;
+    S.saveQueue(q);
   }
 
   // ── Rendering ────────────────────────────────────────────────────────────
@@ -451,8 +472,11 @@ export class KidsPlayer {
     const z = this.extra?.z;
     const t = this.player.current;
     if (!z || !t || this.extraFor !== t.id) return;
-    const now = this.audio.currentTime;
-    for (const [a, b] of z) if (now >= a && now < b - 0.5) this.audio.currentTime = b;
+    // Silences are in file time; in stream mode the element's currentTime is stream time, so go
+    // through the item position (the same in both modes) and the player's seek.
+    const start = t.start_sec ?? 0;
+    const now = start + this.player.state().position;
+    for (const [a, b] of z) if (now >= a && now < b - 0.5) this.player.seek(b - start);
   }
 
   private renderQueue(s: PlayerState): void {

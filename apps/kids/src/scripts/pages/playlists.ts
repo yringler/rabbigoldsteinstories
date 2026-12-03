@@ -11,6 +11,7 @@ import {
 import type { Track } from "@goldstein/player";
 import { escapeHtml as esc, itemPath } from "../../lib/records.ts";
 import { minutes } from "../../lib/kinds.ts";
+import type { PlayRequest } from "../../lib/tracks.ts";
 import { ui } from "../../lib/ui-icons.ts";
 import { loadIndex } from "../data.ts";
 
@@ -33,17 +34,19 @@ export function playlistTracks(p: Playlist): Track[] {
 }
 
 export function playlistCard(p: Playlist): string {
-  const req = JSON.stringify({
+  const req: PlayRequest = {
     tracks: playlistTracks(p),
     mode: "replace",
     source: `Tonight: ${p.title}`,
-  });
+  };
+  // The API adds `hls` only when every item has a stream (H7); without it the MP3 queue plays.
+  if (p.hls) req.stream = p.hls;
   const n = p.items.length;
   return (
     `<article class="pl-card">${moonArt}<div class="pl-text"><h3>${esc(p.title)}</h3>` +
     `<p class="pl-sub">${esc(p.kid_line ?? p.subtitle)}</p>` +
     `<p class="pl-meta">${n} ${n === 1 ? "story" : "stories"} · ${p.total_min} min · Ages ${p.age_min}+</p></div>` +
-    `<button type="button" class="btn sun pl-play" data-play="${esc(req)}">${ui("play", "", 26)}Play</button></article>`
+    `<button type="button" class="btn sun pl-play" data-play="${esc(JSON.stringify(req))}">${ui("play", "", 26)}Play</button></article>`
   );
 }
 

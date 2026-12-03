@@ -7,6 +7,7 @@ import {
   createStore,
   getAiAudio as getAiAudioIn,
   setAiAudio as setAiAudioIn,
+  type StreamSource,
   type Track,
 } from "@goldstein/player";
 import { type Band, DEFAULT_BAND, type Variant, variantOf } from "../lib/kinds.ts";
@@ -33,6 +34,8 @@ export interface SavedQueue {
   tracks: Track[];
   index: number;
   source: string;
+  /** Saved only while the player is in stream mode, so a reload resumes the same stream. */
+  stream?: StreamSource;
 }
 
 type Topic = "band" | "favs" | "progress";
