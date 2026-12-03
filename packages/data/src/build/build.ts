@@ -19,6 +19,7 @@ import {
 import { runGate } from "./gate.ts";
 import { buildUnitPool } from "./units.ts";
 import { loadCleanManifest, resolveCleanCopies } from "./clean.ts";
+import { countHls, loadHlsIndex } from "./hls.ts";
 import {
   dataDir,
   inputFingerprint,
@@ -164,6 +165,10 @@ export function build(): BuildResult {
     cleanUrls: new Map([...clean].map(([id, c]) => [id, c.url])),
   });
   bytes["units.json"] = writeJson(join(out, "units.json"), pool);
+  // HLS files (docs/design/hls.md §4): always written, empty without a manifest, so the API
+  // bundle can import it unconditionally.
+  const hls = loadHlsIndex(root, publicIds);
+  bytes["hls.json"] = writeJson(join(out, "hls.json"), hls);
 
   const manifest: Manifest = {
     version: PUBLIC_DATA_VERSION,
@@ -178,6 +183,8 @@ export function build(): BuildResult {
       masked_lines: maskedTotal,
       units: pool.units.length,
       clean_audio: catalog.filter((e) => e.clean_url !== undefined).length,
+      hls_audio: countHls(hls, "audio"),
+      hls_clean: countHls(hls, "audio_clean"),
     },
     hours: Math.round(hours * 10) / 10,
   };

@@ -293,9 +293,30 @@ export interface Manifest {
     units: number;
     /** Public items with an AI-cleaned copy (media.clean_url). Sites show their AI-sound control only when > 0. */
     clean_audio: number;
+    /** Public items with an HLS file of the original / the AI-cleaned audio (generated/hls.json). */
+    hls_audio: number;
+    hls_clean: number;
   };
   /** Public hours, by sum of duration_sec. */
   hours: number;
+}
+
+/** The two audio copies an HLS file can be made from (docs/design/hls.md H4). */
+export type HlsVariant = "audio" | "audio_clean";
+
+/**
+ * Which public recordings have an HLS file (docs/design/hls.md §4). File: generated/hls.json,
+ * bundled into goldstein-api. An id is listed once at least one variant is finished; the value per
+ * variant is that file's total_samples. No manifest = `items: {}` = no HLS anywhere.
+ */
+export interface HlsIndex {
+  /** Encoding version, also the R2 folder: `<base><variant>/<id>.mp4` (base ends in `v1/`). */
+  version: string;
+  /** Samples per fragment and sample rate: the fragment grid (H1). */
+  frag: number;
+  sr: number;
+  base: string;
+  items: Record<ItemId, Partial<Record<HlsVariant, number>>>;
 }
 
 /**

@@ -53,3 +53,25 @@ export function sanitizeEdition(v: unknown): Edition | null {
   const e = v as unknown as Edition;
   return { ...e, hebrew_date: typeof e.hebrew_date === "string" ? e.hebrew_date : null, playlists };
 }
+
+/**
+ * The playlist's HLS stream (docs/design/hls.md §6) when it can stand in for exactly these tracks,
+ * else null (play the MP3 queue as before). Its offsets index the served items, so it is only
+ * usable when every item became a track: nothing dropped as malformed or missing from the catalog.
+ */
+export function streamOf(p: Playlist, trackCount: number): NonNullable<Playlist["hls"]> | null {
+  const s: unknown = p.hls;
+  if (!isObj(s) || typeof s["url"] !== "string" || !Array.isArray(s["offsets"])) return null;
+  const offsets = s["offsets"] as unknown[];
+  const total = s["total"];
+  const ok =
+    offsets.length === trackCount &&
+    p.items.length === trackCount &&
+    offsets.every((o) => typeof o === "number" && Number.isFinite(o)) &&
+    typeof total === "number" &&
+    Number.isFinite(total);
+  if (!ok) return null;
+  const out: NonNullable<Playlist["hls"]> = { url: s["url"], offsets: offsets as number[], total };
+  if (typeof s["clean_url"] === "string") out.clean_url = s["clean_url"];
+  return out;
+}

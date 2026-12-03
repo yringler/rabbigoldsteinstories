@@ -3,7 +3,7 @@
  * loads). Binds the persistent player bar, theme, menu, delegated actions (play, queue, add to
  * playlist), the keyboard map, and loads page modules on demand after each navigation.
  */
-import type { Track } from "@goldstein/player";
+import type { StreamSource, Track } from "@goldstein/player";
 import type { PlaylistEntry } from "../lib/playlists.ts";
 import { iconSvg } from "../lib/icons.ts";
 import { ownsSpaceAndArrows } from "../lib/keys.ts";
@@ -21,6 +21,7 @@ import {
   setSound,
   shortcutsOff,
   store,
+  streamFrom,
   toast,
   tracksFrom,
 } from "./core.ts";
@@ -238,9 +239,15 @@ function setRate(r: number): void {
 // ---------------------------------------------------------------------------------------------
 // Playing and queueing
 
-export async function play(tracks: Track[], at?: number): Promise<void> {
+/**
+ * Play tracks from the first. A whole tonight playlist may come with its HLS `stream`
+ * (docs/design/hls.md §6): same tracks, one stream, so the player bar, queue panel and resume
+ * work as before; the player falls back to the MP3s by itself if the stream fails.
+ */
+export async function play(tracks: Track[], at?: number, stream?: StreamSource): Promise<void> {
   if (!tracks.length) return;
-  await player().load(tracks, 0, at === undefined);
+  if (stream && at === undefined) await player().setStream(stream, tracks);
+  else await player().load(tracks, 0, at === undefined);
   if (at !== undefined) {
     player().seek(at - (tracks[0]?.start_sec ?? 0));
     await player().play();
@@ -397,7 +404,7 @@ function bindDocument(): void {
     const action = el.dataset["action"];
     if (action === "play") {
       const at = el.dataset["at"];
-      void play(tracksFrom(el), at !== undefined ? Number(at) : undefined);
+      void play(tracksFrom(el), at !== undefined ? Number(at) : undefined, streamFrom(el));
     } else if (action === "queue") enqueue(tracksFrom(el));
     else if (action === "add") openPlaylistDialog(entriesFrom(el), el.dataset["what"] ?? "");
     else if (action === "shortcuts") $<HTMLDialogElement>("#shortcuts-dialog")?.showModal();

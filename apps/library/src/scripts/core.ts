@@ -9,6 +9,7 @@ import {
   getAiAudio,
   setAiAudio,
   type Store,
+  type StreamSource,
   type Track,
 } from "@goldstein/player";
 import type { LibCatalog, RecInfo } from "../lib/types.ts";
@@ -51,7 +52,12 @@ export function setSound(clean: boolean): void {
 
 /** Absolute position in the file (seconds) of the current track, or null. */
 export function absoluteTime(): number | null {
-  return player().current ? audio().currentTime : null;
+  const p = player();
+  const t = p.current;
+  if (!t) return null;
+  // In stream mode the element's currentTime is time in the whole playlist, not in the file.
+  const s = p.state();
+  return s.mode === "stream" ? (t.start_sec ?? 0) + s.position : audio().currentTime;
 }
 
 export function currentId(): string | null {
@@ -159,6 +165,15 @@ export function tracksFrom(el: HTMLElement): Track[] {
     return list.filter((t) => typeof t.id === "string" && typeof t.url === "string");
   } catch {
     return [];
+  }
+}
+
+/** `data-stream` attribute → the playlist's HLS stream (set by tonight.ts only when usable). */
+export function streamFrom(el: HTMLElement): StreamSource | undefined {
+  try {
+    return el.dataset["stream"] ? (JSON.parse(el.dataset["stream"]) as StreamSource) : undefined;
+  } catch {
+    return undefined;
   }
 }
 

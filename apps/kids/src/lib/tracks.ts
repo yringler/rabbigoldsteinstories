@@ -1,6 +1,6 @@
 /** Player tracks for the kids site (browser-safe). */
 import { cleanUrlOf } from "@goldstein/data";
-import type { Track } from "@goldstein/player";
+import type { StreamSource, Track } from "@goldstein/player";
 import { type Rec, BYLINE_NAMES, coverPath } from "./records.ts";
 
 export interface ItemLike {
@@ -52,4 +52,9 @@ export interface PlayRequest {
   source?: string;
   /** Start the first track here (seconds from file start), e.g. "Jump to the story" or a clip's place in its episode. */
   at?: number;
+  /**
+   * A whole edition playlist as one HLS stream (`Playlist.hls`, docs/design/hls.md §6): played in
+   * stream mode, with `tracks` as the item model and the MP3 fallback. Only with mode "replace".
+   */
+  stream?: StreamSource;
 }
