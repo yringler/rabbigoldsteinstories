@@ -47,3 +47,8 @@ Snapshots of the scripts that built the archive, by stage. They ran on the owner
 - `upload_audio.py`: uploads the audio to `goldstein/audio/…`. It is resumable and writes `r2_manifest.csv`.
 - `upload_media.py`: uploads the non-audio files (`StoryArchive/documents`) to `goldstein/media/…` with the right content types, and writes `media_manifest.csv` (exported as `data/catalog/media_catalog.csv`).
 - `move_prefix.py`: server-side rename of an R2 prefix.
+- `hls_build.py`: encodes every recording (original and AI-cleaned copy) to the HLS-ready fragmented MP4 of `docs/design/hls.md` under `goldstein/hls/v1/…`, and writes `data/catalog/r2_hls_manifest.csv`. Unlike the other scripts it runs from a **repo checkout** (it reads `data/recordings` and `data/catalog/r2_clean_manifest.csv`):
+  1. `pip install boto3`, ffmpeg with ffprobe on PATH (Windows: `winget install Gyan.FFmpeg`), and copy `_r2/r2.env` to `tools/4-r2/r2.env` (git-ignored).
+  2. `python -X utf8 tools/4-r2/hls_build.py status` shows what is left and an estimate.
+  3. `python -X utf8 tools/4-r2/hls_build.py run` builds everything. It is safe to stop (Ctrl+C, reboot, closed laptop) and rerun, here or on another machine: a file counts as finished once its `.idx.json` is in R2, and reruns skip it. Failed files are listed; rerun to retry them.
+  4. `python -X utf8 tools/4-r2/hls_build.py manifest`, then commit `data/catalog/r2_hls_manifest.csv`. Deploying that commit is what switches the sites' playlists to HLS (a playlist streams only when every item in it has a file).

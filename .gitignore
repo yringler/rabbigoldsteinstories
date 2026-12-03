@@ -44,3 +44,7 @@ packages/data/generated/
 
 # Claude Code agent worktrees
 .claude/worktrees/
+
+# HLS batch (tools/4-r2/hls_build.py)
+.hls_work/
+.hls_build.log
