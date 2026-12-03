@@ -15,7 +15,7 @@ import type { PlaylistEntry } from "../lib/playlists.ts";
 import { formatDuration, humanLength } from "../lib/time.ts";
 import { withClean } from "../lib/tracks.ts";
 import type { LibCatalog, LibRow } from "../lib/types.ts";
-import { sanitizeEdition } from "../lib/editions.ts";
+import { sanitizeEdition, streamOf } from "../lib/editions.ts";
 import { $, h, loadCatalog, toast } from "./core.ts";
 import * as store from "./playlist-store.ts";
 
@@ -91,12 +91,15 @@ function saveCopy(ed: Edition, p: Playlist, rows: Map<string, LibRow>): void {
   else toast("You already have 100 playlists.");
 }
 
-function playBtn(ts: Track[], label = "Play"): HTMLButtonElement {
+/** "Play all" for a whole playlist: carries its HLS stream, when usable, for app.ts play(). */
+function playBtn(p: Playlist, ts: Track[], label = "Play"): HTMLButtonElement {
+  const stream = streamOf(p, ts.length);
   return h("button", {
     type: "button",
     class: "btn btn-primary",
     "data-action": "play",
     "data-tracks": JSON.stringify(ts),
+    "data-stream": stream ? JSON.stringify(stream) : null,
     html: `${iconSvg("play", 14)} ${label}`,
   });
 }
@@ -129,7 +132,7 @@ export async function initStrip(): Promise<void> {
         h(
           "div",
           { class: "btn-row" },
-          playBtn(ts),
+          playBtn(p, ts),
           h("a", { class: "btn", href: `/tonight/#${p.type}` }, "Open"),
         ),
       );
@@ -260,7 +263,7 @@ function playlistSection(
       ),
     ),
     h("p", { class: "muted" }, p.subtitle),
-    h("div", { class: "btn-row", style: "margin-bottom:10px" }, playBtn(ts, "Play all"), save),
+    h("div", { class: "btn-row", style: "margin-bottom:10px" }, playBtn(p, ts, "Play all"), save),
     ol,
   );
 }

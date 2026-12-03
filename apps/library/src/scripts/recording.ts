@@ -243,7 +243,7 @@ function setupTranscript(
       current = currentWord = null;
       return;
     }
-    show(audio().currentTime, follow?.checked === true);
+    show(absoluteTime() ?? 0, follow?.checked === true);
     if (!audio().paused) raf = requestAnimationFrame(tick);
   };
   const kick = () => {
