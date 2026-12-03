@@ -80,6 +80,8 @@ export interface AudioLike {
   addEventListener(type: string, fn: (e: Event) => void): void;
   /** Used only to detect native HLS (H8); without it stream mode uses hls.js. */
   canPlayType?(type: string): string;
+  /** Reported in the stream's Media Session position state (default 1). */
+  readonly playbackRate?: number;
 }
 
 export interface PlayerOptions {
@@ -107,6 +109,13 @@ export interface PlayerOptions {
 
 /** Give up waiting for the swapped-in source after this long and clear isSwapping anyway. */
 const SWAP_TIMEOUT_MS = 5000;
+
+/**
+ * Stream mode: a time this close before the current item's offset still counts as that item. A
+ * seek to the offset may land a few ms short (players place fMP4 by tfdt, H11); that must not flip
+ * the index back to the previous item, whose "end" would then fire again a moment later.
+ */
+const BOUNDARY_EPS = 0.1;
 
 /**
  * H8: Apple WebKit plays HLS natively (AVFoundation: the best lock-screen and background
@@ -519,6 +528,11 @@ export class Player {
     if (this.mode === "stream") {
       this.savePosition();
       this.index = -1; // saved: the next goTo must not save a stream time as a file time
+      try {
+        this.session?.setPositionState?.(); // the element's own position applies again
+      } catch {
+        /* unsupported */
+      }
     }
     this.hls?.destroy();
     this.hls = null;
@@ -543,7 +557,10 @@ export class Player {
    * Synchronous up to the final seek, so callers may edit the queue right after calling it.
    */
   private async toQueue(): Promise<void> {
-    const { index, position } = this.state();
+    const { index, duration } = this.state();
+    // After a failed load currentTime may read 0; lastTime is where we were or were seeking to.
+    const time = Math.max(this.streamTime(), this.lastTime);
+    const position = Math.min(duration, Math.max(0, time - this.offset(index)));
     const playing = !this.audio.paused || this.wantPlay;
     this.leaveStream();
     this.endSwap();
@@ -705,7 +722,8 @@ export class Player {
       this.settleAt = null;
     }
     this.lastTime = time;
-    const i = this.indexAt(time);
+    let i = this.indexAt(time);
+    if (i === this.index - 1 && time >= this.offset(this.index) - BOUNDARY_EPS) i = this.index;
     if (i === this.index + 1 && !this.audio.paused) {
       void this.trackEnded(); // played into the next item: the current track has ended
       return;
@@ -719,6 +737,7 @@ export class Player {
     } else if (Math.abs(time - this.lastSaved) >= this.saveEvery) {
       this.lastSaved = time;
       this.savePosition();
+      this.publishPosition(); // keeps the lock screen right after a rate change or a stall
     }
     this.emit();
   }
@@ -732,7 +751,7 @@ export class Player {
       this.session.setPositionState({
         duration: s.duration,
         position: s.position,
-        playbackRate: 1,
+        playbackRate: this.audio.playbackRate || 1,
       });
     } catch {
       /* unsupported */

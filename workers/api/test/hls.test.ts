@@ -88,7 +88,9 @@ describe("HLS in goldstein-api", () => {
     expect(history.nights.length).toBeGreaterThan(0);
     for (const e of [tonight, edition, ...history.nights]) {
       for (const p of e.playlists) {
-        expect(p.hls?.url).toBe(`/playlists/hls/${e.date}/${p.type}.m3u8`);
+        expect(p.hls?.url).toMatch(
+          new RegExp(`^/playlists/hls/${e.date}/${p.type}\\.m3u8\\?k=[0-9a-f]{16}$`),
+        );
         expect(p.hls && "clean_url" in p.hls).toBe(false);
         expect(p.hls?.offsets).toHaveLength(p.items.length);
         expect(p.hls?.offsets[0]).toBe(0);
@@ -126,7 +128,7 @@ describe("HLS in goldstein-api", () => {
   it("offers the clean stream only when every item has audio_clean, on the same timeline", async () => {
     const { get, tonight } = await setup(indexFor(true));
     const p = tonight.playlists[0]!;
-    expect(p.hls?.clean_url).toBe(`${p.hls!.url}?v=clean`);
+    expect(p.hls?.clean_url).toBe(`${p.hls!.url}&v=clean`);
     const audio = await (await get(p.hls!.url)).text();
     const clean = await (await get(p.hls!.clean_url!)).text();
     expect(clean).toContain(`${BASE}audio_clean/`);
@@ -135,7 +137,7 @@ describe("HLS in goldstein-api", () => {
 
     const noClean = await setup(indexFor(false));
     const q = noClean.tonight.playlists[0]!;
-    expect((await noClean.get(`${q.hls!.url}?v=clean`)).status).toBe(404);
+    expect((await noClean.get(`${q.hls!.url}&v=clean`)).status).toBe(404);
   });
 
   it("a playlist with one item lacking HLS gets no stream; the others keep theirs", async () => {
@@ -148,6 +150,14 @@ describe("HLS in goldstein-api", () => {
       (x) => !x.items.some((i) => i.id === first.items[0]!.id),
     );
     for (const o of others) expect(o.hls).toBeDefined();
+  });
+
+  it("the URL carries a content key: a stale one 404s instead of serving other offsets", async () => {
+    const { get, tonight } = await setup(indexFor(false));
+    const p = tonight.playlists[0]!;
+    expect((await get(p.hls!.url)).status).toBe(200);
+    expect((await get(`/playlists/hls/${p.id}.m3u8`)).status).toBe(200); // no key: current
+    expect((await get(`/playlists/hls/${p.id}.m3u8?k=0123456789abcdef`)).status).toBe(404);
   });
 
   it("404s for editions that are not servable, unknown types and bad paths", async () => {

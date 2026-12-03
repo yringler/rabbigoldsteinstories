@@ -64,9 +64,9 @@ export interface Playlist {
    * never stored; absent unless every item has an HLS file (then play the MP3 items as before).
    */
   hls?: {
-    /** "/playlists/hls/<edition id>/<type>.m3u8" (same origin). */
+    /** "/playlists/hls/<edition id>/<type>.m3u8?k=<content key>" (same origin; 404 once stale). */
     url: string;
-    /** Same with "?v=clean"; only when every item has an AI-cleaned HLS file. Same timeline as url. */
+    /** Same with "&v=clean"; only when every item has an AI-cleaned HLS file. Same timeline as url. */
     clean_url?: string;
     /** Stream start (s) of items[i]; offsets.length === items.length. */
     offsets: number[];

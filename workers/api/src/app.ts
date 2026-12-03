@@ -8,7 +8,8 @@
  *   GET /playlists/tonight.json          the current edition
  *   GET /playlists/history.json          the 7 editions before it, newest first
  *   GET /playlists/hls/<id>/<type>.m3u8  one playlist as one HLS stream (?v=clean: the AI-cleaned
- *                                        copy); same editions as editions/<id>.json, else 404
+ *                                        copy; ?k=: content key, 404 when stale); same editions as
+ *                                        editions/<id>.json, else 404
  *   GET /api/health                      pool hash, edition counts
  * Cron (hourly): ensureRunway — generate missing/stale editions up to 14 days ahead, never
  * touching editions that start within 24 hours.
@@ -89,16 +90,26 @@ function json(body: unknown, cache: string, status = 200): Response {
 /** A stitched .m3u8 is only useful while its edition is servable (current + 7 nights). */
 const HLS_TTL_SEC = 10 * 86_400;
 
+/**
+ * Hash of what a playlist's stream is built from (the items' cuts and their HLS totals). It is the
+ * `k` in the stream URL and part of the KV key, so a tombstoned item or a newly encoded variant
+ * gives a new URL: an edition JSON never points at a cached .m3u8 with other offsets.
+ */
+function hlsKey(p: Playlist, hls: HlsIndex): string {
+  const basis = p.items.map((i) => [i.id, i.start_sec, i.end_sec, hls.items[i.id]]);
+  return sha256Hex(JSON.stringify([hls.version, basis])).slice(0, 16);
+}
+
 /** The playlist with its serve-time `hls` field (or without one, when any item lacks HLS). */
 function withHls(p: Playlist, hls: HlsIndex | undefined): Playlist {
   const plan = hls && hlsPlan(p.items, hls, "audio");
   if (!hls || !plan) return p;
-  const url = `/playlists/hls/${p.id}.m3u8`;
+  const url = `/playlists/hls/${p.id}.m3u8?k=${hlsKey(p, hls)}`;
   return {
     ...p,
     hls: {
       url,
-      ...(hlsPlan(p.items, hls, "audio_clean") ? { clean_url: `${url}?v=clean` } : {}),
+      ...(hlsPlan(p.items, hls, "audio_clean") ? { clean_url: `${url}&v=clean` } : {}),
       offsets: plan.offsets,
       total: plan.total,
     },
@@ -110,16 +121,22 @@ function serve(e: Edition, deps: Deps): Edition {
 }
 
 /**
- * The .m3u8 for one served playlist, or null when it has no stream for this variant. Cached in KV
- * under a hash of what it is built from (the items' cuts and their HLS totals), so a tombstoned
- * item or a newly encoded variant gets a new key instead of a stale playlist.
+ * The .m3u8 for one served playlist, or null when it has no stream for this variant, or when `k`
+ * (from an older edition JSON) no longer matches what the playlist is built from: that client then
+ * falls back to its MP3s instead of mapping its offsets onto other items. Cached in KV by hlsKey.
  */
-async function hlsText(p: Playlist, variant: HlsVariant, deps: Deps): Promise<string | null> {
+async function hlsText(
+  p: Playlist,
+  variant: HlsVariant,
+  k: string | null,
+  deps: Deps,
+): Promise<string | null> {
   const hls = deps.hls;
   const plan = hls && hlsPlan(p.items, hls, variant);
   if (!hls || !plan) return null;
-  const basis = p.items.map((i) => [i.id, i.start_sec, i.end_sec, hls.items[i.id]]);
-  const key = `hls:${p.id}:${variant}:${sha256Hex(JSON.stringify([hls.version, basis])).slice(0, 16)}`;
+  const hash = hlsKey(p, hls);
+  if (k !== null && k !== hash) return null;
+  const key = `hls:${p.id}:${variant}:${hash}`;
   const cached = await deps.kv.get(key, { type: "json", cacheTtl: 300 });
   if (typeof cached === "string") return cached;
 
@@ -219,7 +236,7 @@ export async function handle(request: Request, deps: Deps, now = new Date()): Pr
     const variant = url.searchParams.get("v") === "clean" ? "audio_clean" : "audio";
     let text: string | null;
     try {
-      text = p ? await hlsText(p, variant, deps) : null;
+      text = p ? await hlsText(p, variant, url.searchParams.get("k"), deps) : null;
     } catch (err) {
       // An idx file missing or unreadable on the media host: the site falls back to the MP3s (H12).
       deps.log?.(`hls ${file}: ${String(err)}`);

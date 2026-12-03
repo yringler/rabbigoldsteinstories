@@ -436,8 +436,8 @@ describe("stream mode (docs/design/hls.md §5)", () => {
     setActionHandler(a: string, h: (d: MediaSessionActionDetails) => void) {
       this.handlers.set(a, h);
     }
-    setPositionState(p: MediaPositionState) {
-      this.positions.push(p);
+    setPositionState(p?: MediaPositionState) {
+      this.positions.push(p as MediaPositionState);
     }
   }
 
@@ -524,6 +524,23 @@ describe("stream mode (docs/design/hls.md §5)", () => {
     expect(p.state().index).toBe(1);
     expect(a.currentTime).toBe(300.75);
     expect(a.paused).toBe(false);
+  });
+
+  it("a seek that lands a few ms before an item's offset stays on that item", async () => {
+    apple();
+    const a = new FakeAudio();
+    const p = new Player({ audio: a, mediaSession: null });
+    await p.setStream(stream, items);
+    started(a);
+    p.stopAfterCurrent(true);
+    await p.next();
+    moveTo(a, 300.49); // the player placed it by tfdt, just short of the EXTINF sum
+    await tick();
+    expect([p.state().index, a.paused, p.state().stopAtEnd]).toEqual([1, false, true]);
+    a.currentTime = 300.75;
+    a.fire("timeupdate");
+    await tick();
+    expect([p.state().index, a.paused]).toEqual([1, false]); // no second "end" of item 0
   });
 
   it("stopAtEnd pauses at the item boundary, at the start of the next item", async () => {
@@ -634,6 +651,33 @@ describe("stream mode (docs/design/hls.md §5)", () => {
     const s = p.state();
     expect([s.mode, s.index, s.position]).toEqual(["queue", 1, 20]);
     expect([a.src, a.currentTime, a.paused]).toEqual([items[1]!.url, 20, false]);
+  });
+
+  it("a fatal stream error keeps the position even when currentTime was reset", async () => {
+    apple();
+    const a = new FakeAudio();
+    const p = new Player({ audio: a, mediaSession: null });
+    await p.setStream(stream, items);
+    moveTo(a, 320.5);
+    a.currentTime = 0; // a failed load may reset currentTime
+    a.fire("error");
+    await tick();
+    expect([p.state().mode, p.state().index, a.src, a.currentTime]).toEqual([
+      "queue",
+      1,
+      items[1]!.url,
+      20,
+    ]);
+  });
+
+  it("leaving stream mode clears the stream's Media Session position state", async () => {
+    apple();
+    const a = new FakeAudio();
+    const ms = new FakeSession();
+    const p = new Player({ audio: a, mediaSession: ms as unknown as MediaSession });
+    await p.setStream(stream, items, 0, 0, false);
+    await p.load([items[2]!], 0, false);
+    expect(ms.positions.at(-1)).toBeUndefined();
   });
 
   it("a fatal hls.js error drops to the queue too; non-fatal ones are ignored", async () => {

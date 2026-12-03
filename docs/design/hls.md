@@ -59,15 +59,15 @@ id,variant,mp4_key,mp4_size,idx_key,total_samples,frags,source_key,source_size
 - `PlaylistItem` is unchanged. `Playlist` gains, **at serve time only** (never stored in KV):
   ```ts
   hls?: {
-    url: string;          // "/playlists/hls/<edition id>/<type>.m3u8"
-    clean_url?: string;   // same with "?v=clean", only if every item has audio_clean
+    url: string;          // "/playlists/hls/<edition id>/<type>.m3u8?k=<content key>"
+    clean_url?: string;   // same with "&v=clean", only if every item has audio_clean
     offsets: number[];    // stream start (s) of items[i]; offsets.length === items.length
     total: number;        // stream duration (s)
   }
   ```
 - `workers/api`: bundle `hls.json` (`virtual:hls`, like `virtual:units`); add `hls` to every served playlist (editions, tonight, history); new route `GET /playlists/hls/<edition>/<type>.m3u8[?v=clean]`:
   - only for editions that are servable now (same rule as `/playlists/editions/<id>.json`), else 404;
-  - builds from the *served* (tombstoned) playlist, 404 when `hlsPlan` is null;
+  - builds from the *served* (tombstoned) playlist, 404 when `hlsPlan` is null, or when `k` (a hash of the items' cuts and HLS totals) is not the current one, so a cached edition JSON never gets a playlist with other offsets;
   - fetches each distinct `<id>.idx.json` from the media host (Cache API / `cf.cacheTtl`), stitches, stores the text in KV under `hls:<edition>/<type>:<variant>:<hash of items + hls.json version>` (expire with the edition);
   - `Content-Type: application/vnd.apple.mpegurl`, `Cache-Control: public, max-age=300, stale-while-revalidate=3600`.
   - The site Worker proxy already forwards `/playlists/*`.
