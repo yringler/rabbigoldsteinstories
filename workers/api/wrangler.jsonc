@@ -16,6 +16,7 @@
   "alias": {
     "virtual:units": "../../packages/data/generated/units.json",
     "virtual:overrides": "../../packages/playlists/overrides.json",
+    "virtual:hls": "../../packages/data/generated/hls.json",
   },
   // Hourly: cheap when nothing changed (reads only); catches a new pool right after a deploy.
   "triggers": { "crons": ["17 * * * *"] },

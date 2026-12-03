@@ -7,12 +7,26 @@
  *                                        ids listed in index.json (past 7 + current), else 404
  *   GET /playlists/tonight.json          the current edition
  *   GET /playlists/history.json          the 7 editions before it, newest first
+ *   GET /playlists/hls/<id>/<type>.m3u8  one playlist as one HLS stream (?v=clean: the AI-cleaned
+ *                                        copy); same editions as editions/<id>.json, else 404
  *   GET /api/health                      pool hash, edition counts
  * Cron (hourly): ensureRunway — generate missing/stale editions up to 14 days ahead, never
  * touching editions that start within 24 hours.
+ *
+ * Every served playlist gets an `hls` field when all its items have HLS files (docs/design/hls.md
+ * §4). It is computed here at serve time and never stored, so a playlist gains a stream as soon as
+ * the batch has encoded its last item.
  */
-import type { UnitPool } from "@goldstein/data";
-import { editionById, type Edition } from "@goldstein/playlists";
+import type { HlsIndex, HlsVariant, UnitPool } from "@goldstein/data";
+import {
+  editionById,
+  hlsPlan,
+  stitchM3u8,
+  type Edition,
+  type HlsIdx,
+  type Playlist,
+} from "@goldstein/playlists";
+import { sha256Hex } from "@goldstein/playlists/engine";
 import {
   buildViews,
   ensureRunway,
@@ -32,6 +46,10 @@ export interface Deps {
   pool: UnitPool;
   overrides: Overrides;
   log?: (msg: string) => void;
+  /** Which recordings have HLS files (generated/hls.json). Absent = none: no stream anywhere. */
+  hls?: HlsIndex;
+  /** Fetches an `<id>.idx.json` from the media host (tests pass a fake). Default: global fetch. */
+  fetchIdx?: (url: string) => Promise<Response>;
 }
 
 /** Editions are kept a year (cooldowns read 45 days back). */
@@ -66,6 +84,57 @@ function json(body: unknown, cache: string, status = 200): Response {
       "x-content-type-options": "nosniff",
     },
   });
+}
+
+/** A stitched .m3u8 is only useful while its edition is servable (current + 7 nights). */
+const HLS_TTL_SEC = 10 * 86_400;
+
+/** The playlist with its serve-time `hls` field (or without one, when any item lacks HLS). */
+function withHls(p: Playlist, hls: HlsIndex | undefined): Playlist {
+  const plan = hls && hlsPlan(p.items, hls, "audio");
+  if (!hls || !plan) return p;
+  const url = `/playlists/hls/${p.id}.m3u8`;
+  return {
+    ...p,
+    hls: {
+      url,
+      ...(hlsPlan(p.items, hls, "audio_clean") ? { clean_url: `${url}?v=clean` } : {}),
+      offsets: plan.offsets,
+      total: plan.total,
+    },
+  };
+}
+
+function serve(e: Edition, deps: Deps): Edition {
+  return { ...e, playlists: e.playlists.map((p) => withHls(p, deps.hls)) };
+}
+
+/**
+ * The .m3u8 for one served playlist, or null when it has no stream for this variant. Cached in KV
+ * under a hash of what it is built from (the items' cuts and their HLS totals), so a tombstoned
+ * item or a newly encoded variant gets a new key instead of a stale playlist.
+ */
+async function hlsText(p: Playlist, variant: HlsVariant, deps: Deps): Promise<string | null> {
+  const hls = deps.hls;
+  const plan = hls && hlsPlan(p.items, hls, variant);
+  if (!hls || !plan) return null;
+  const basis = p.items.map((i) => [i.id, i.start_sec, i.end_sec, hls.items[i.id]]);
+  const key = `hls:${p.id}:${variant}:${sha256Hex(JSON.stringify([hls.version, basis])).slice(0, 16)}`;
+  const cached = await deps.kv.get(key, { type: "json", cacheTtl: 300 });
+  if (typeof cached === "string") return cached;
+
+  const get = deps.fetchIdx ?? ((u: string) => fetch(u));
+  const ids = [...new Set(p.items.map((i) => i.id))];
+  const idxs = await Promise.all(
+    ids.map(async (id) => {
+      const r = await get(`${hls.base}${variant}/${id}.idx.json`);
+      if (!r.ok) throw new Error(`idx ${variant}/${id}: HTTP ${r.status}`);
+      return [id, (await r.json()) as HlsIdx] as const;
+    }),
+  );
+  const text = stitchM3u8(p.items, new Map(idxs), plan, variant, hls.base);
+  await deps.kv.put(key, JSON.stringify(text), { expirationTtl: HLS_TTL_SEC });
+  return text;
 }
 
 export async function runCron(deps: Deps, now = new Date()) {
@@ -129,14 +198,41 @@ export async function handle(request: Request, deps: Deps, now = new Date()): Pr
   if (file === "index.json") return json(views.index, SHORT);
   if (file === "tonight.json")
     return views.current
-      ? json(views.current, SHORT)
+      ? json(serve(views.current, deps), SHORT)
       : json({ error: "no edition" }, "no-store", 404);
-  if (file === "history.json") return json(views.history, SHORT);
-  const m = /^editions\/([0-9]{4}-[0-9]{2}-[0-9]{2}(?:-pm)?)\.json$/.exec(file);
+  if (file === "history.json")
+    return json({ nights: views.history.nights.map((e) => serve(e, deps)) }, SHORT);
   // Only published nights (past 7 + current): no browsing ahead, nothing older than history.
-  if (m && editionById(m[1]!) && views.index.editions.some((e) => e.date === m[1])) {
-    const e = await store.get(m[1]!);
-    if (e) return json(tombstone(e, deps.pool, deps.overrides), LONG);
+  const served = async (id: string | undefined) => {
+    if (!id || !editionById(id) || !views.index.editions.some((e) => e.date === id)) return null;
+    const e = await store.get(id);
+    return e && tombstone(e, deps.pool, deps.overrides);
+  };
+  const m = /^editions\/([0-9]{4}-[0-9]{2}-[0-9]{2}(?:-pm)?)\.json$/.exec(file);
+  if (m) {
+    const e = await served(m[1]);
+    if (e) return json(serve(e, deps), LONG);
+  }
+  const h = /^hls\/([0-9]{4}-[0-9]{2}-[0-9]{2}(?:-pm)?)\/([a-z0-9_-]+)\.m3u8$/.exec(file);
+  if (h) {
+    const p = (await served(h[1]))?.playlists.find((x) => x.type === h[2]);
+    const variant = url.searchParams.get("v") === "clean" ? "audio_clean" : "audio";
+    let text: string | null;
+    try {
+      text = p ? await hlsText(p, variant, deps) : null;
+    } catch (err) {
+      // An idx file missing or unreadable on the media host: the site falls back to the MP3s (H12).
+      deps.log?.(`hls ${file}: ${String(err)}`);
+      return json({ error: "stream unavailable" }, "no-store", 502);
+    }
+    if (text !== null)
+      return new Response(text, {
+        headers: {
+          "content-type": "application/vnd.apple.mpegurl",
+          "cache-control": SHORT,
+          "x-content-type-options": "nosniff",
+        },
+      });
   }
   return json({ error: "not found" }, "public, max-age=60", 404);
 }

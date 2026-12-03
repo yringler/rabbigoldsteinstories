@@ -59,6 +59,20 @@ export interface Playlist {
   /** Highest age_min among the items. */
   age_min: number;
   items: PlaylistItem[];
+  /**
+   * The whole playlist as one HLS stream (docs/design/hls.md §4). Added by the API at serve time,
+   * never stored; absent unless every item has an HLS file (then play the MP3 items as before).
+   */
+  hls?: {
+    /** "/playlists/hls/<edition id>/<type>.m3u8" (same origin). */
+    url: string;
+    /** Same with "?v=clean"; only when every item has an AI-cleaned HLS file. Same timeline as url. */
+    clean_url?: string;
+    /** Stream start (s) of items[i]; offsets.length === items.length. */
+    offsets: number[];
+    /** Stream duration (s). */
+    total: number;
+  };
 }
 
 export interface Edition {

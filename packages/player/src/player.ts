@@ -12,7 +12,14 @@
  * copy of the same length. With `preferClean` on, the player plays it instead of `url`; a toggle
  * swaps live at the same position, and a load error on the clean copy falls back to the original
  * silently (the error event is stopped before site handlers see it).
+ *
+ * Stream mode (docs/design/hls.md §5): setStream() plays a whole playlist as one HLS stream, so a
+ * locked phone sees one long item and never has to start a new source at a story boundary. The
+ * track model stays (H9): `index`, `position` and `duration` are per item, derived from currentTime
+ * and the item offsets; next/previous/goTo/seek become seeks. Any fatal stream error drops to the
+ * MP3 queue at the same item and position (H12).
  */
+import type Hls from "hls.js";
 import type { Store } from "./storage.ts";
 
 export interface Track {
@@ -46,6 +53,19 @@ export interface PlayerState {
   stopAtEnd: boolean;
   /** Which copy is actually loaded: "clean" only while the AI-cleaned copy plays; null with no track. */
   source: "original" | "clean" | null;
+  /** "stream": one HLS stream for the whole queue (setStream); "queue": one MP3 per track. */
+  mode: "queue" | "stream";
+}
+
+/** A playlist as one HLS stream: `Playlist.hls` from the API (docs/design/hls.md §4). */
+export interface StreamSource {
+  url: string;
+  /** The AI-improved stream: same timeline as `url` (H11), so a swap keeps currentTime. */
+  clean_url?: string;
+  /** Stream time (s) where tracks[i] starts; one per track. */
+  offsets: readonly number[];
+  /** Stream duration (s). */
+  total: number;
 }
 
 /** Minimal surface of HTMLAudioElement the player needs (a fake in tests). */
@@ -58,6 +78,8 @@ export interface AudioLike {
   play(): Promise<void>;
   pause(): void;
   addEventListener(type: string, fn: (e: Event) => void): void;
+  /** Used only to detect native HLS (H8); without it stream mode uses hls.js. */
+  canPlayType?(type: string): string;
 }
 
 export interface PlayerOptions {
@@ -85,6 +107,29 @@ export interface PlayerOptions {
 
 /** Give up waiting for the swapped-in source after this long and clear isSwapping anyway. */
 const SWAP_TIMEOUT_MS = 5000;
+
+/**
+ * H8: Apple WebKit plays HLS natively (AVFoundation: the best lock-screen and background
+ * behaviour; hls.js on ManagedMediaSource has known freezes). canPlayType alone is not enough:
+ * desktop Chrome 142+ answers "maybe".
+ */
+function appleNativeHls(audio: AudioLike): boolean {
+  return (
+    typeof window !== "undefined" &&
+    "ManagedMediaSource" in window &&
+    !!audio.canPlayType?.("application/vnd.apple.mpegurl")
+  );
+}
+
+/** hls.js, downloaded only when it is needed; null where it can't run (old iOS: native HLS). */
+async function loadHls(): Promise<typeof Hls | null> {
+  try {
+    const { default: H } = await import("hls.js");
+    return H.isSupported() ? H : null;
+  } catch {
+    return null; // chunk failed to load: try native, whose error falls back to the queue (H12)
+  }
+}
 
 type Listener = (s: PlayerState) => void;
 
@@ -116,6 +161,17 @@ export class Player {
   private lastTime = 0;
   /** We asked the element to play and no user pause has happened since. */
   private wantPlay = false;
+  private mode: "queue" | "stream" = "queue";
+  private stream: StreamSource | null = null;
+  /** undefined: not chosen yet; null: native HLS; else the hls.js class (H8). */
+  private hlsClass: typeof Hls | null | undefined;
+  private hls: Hls | null = null;
+  /** Bumped whenever stream mode is entered or left: a stale async setStream gives up. */
+  private streamGen = 0;
+  /** Stream time we just asked for: currentTime may lag behind it while the source loads. */
+  private settleAt: number | null = null;
+  /** The clean stream failed this playlist: stay on the original (D7). */
+  private cleanStreamFailed = false;
 
   constructor(opts: PlayerOptions) {
     this.audio = opts.audio;
@@ -143,9 +199,14 @@ export class Player {
       this.emit();
     });
     this.audio.addEventListener("playing", () => {
+      this.settleAt = null; // playing or seeked: currentTime is the element's real position again
       if (this.swapping) this.endSwap();
     });
+    this.audio.addEventListener("seeked", () => (this.settleAt = null));
     this.audio.addEventListener("loadedmetadata", () => {
+      // Native HLS may ignore a currentTime set before metadata; hls.js seeks itself (startPosition).
+      if (this.mode === "stream" && !this.hls && this.settleAt !== null)
+        this.audio.currentTime = this.settleAt;
       if (this.swapping && !this.wantPlay) this.endSwap();
     });
     this.bindMediaSession();
@@ -185,15 +246,31 @@ export class Player {
       this.emit();
       return;
     }
-    const want = this.kindFor(t);
+    const want = this.mode === "stream" ? this.streamKind() : this.kindFor(t);
     if (want === this.loaded) {
       this.emit();
       return;
     }
-    this.swapTo(want === "clean" ? (t.clean_url as string) : t.url, want);
+    const s = this.mode === "stream" ? this.stream : t;
+    this.swapTo(want === "clean" ? (s?.clean_url as string) : (s?.url as string), want);
   }
 
   state(): PlayerState {
+    if (this.mode === "stream") {
+      const duration = this.itemDuration();
+      const position = Math.min(duration, Math.max(0, this.streamTime() - this.offset(this.index)));
+      return {
+        queue: this.queue,
+        index: this.index,
+        playing: !this.audio.paused,
+        position,
+        duration,
+        sleepAt: this.sleepAt,
+        stopAtEnd: this.stopAtEnd,
+        source: this.source,
+        mode: "stream",
+      };
+    }
     const t = this.current;
     const start = t?.start_sec ?? 0;
     const end = t?.end_sec ?? (Number.isFinite(this.audio.duration) ? this.audio.duration : 0);
@@ -206,6 +283,7 @@ export class Player {
       sleepAt: this.sleepAt,
       stopAtEnd: this.stopAtEnd,
       source: this.source,
+      mode: "queue",
     };
   }
 
@@ -217,6 +295,7 @@ export class Player {
 
   /** Replace the queue and start playing at `index` (resuming where the listener left off). */
   async load(queue: Track[], index = 0, autoplay = true): Promise<void> {
+    this.leaveStream();
     this.queue = [...queue];
     await this.goTo(index, autoplay);
   }
@@ -228,13 +307,15 @@ export class Player {
   async setQueue(queue: Track[], index: number): Promise<void> {
     const cur = this.current;
     const t = queue[index];
-    if (
+    const same =
       cur &&
       t &&
       t.id === cur.id &&
       (t.start_sec ?? 0) === (cur.start_sec ?? 0) &&
-      t.url === cur.url
-    ) {
+      t.url === cur.url;
+    // The stream can't follow a queue edit: continue the same track from its MP3, same position.
+    if (same && this.mode === "stream") await this.toQueue();
+    if (same) {
       this.queue = [...queue];
       this.index = index;
       this.emit();
@@ -252,6 +333,7 @@ export class Player {
 
   /** Add tracks to the end of the queue without interrupting the current one. */
   append(tracks: readonly Track[]): void {
+    if (this.mode === "stream") void this.toQueue(); // switches synchronously; the seek follows
     this.queue.push(...tracks);
     this.emit();
   }
@@ -259,6 +341,7 @@ export class Player {
   /** Remove the track at `index` from the queue (not the current one: use load/next for that). */
   removeAt(index: number): void {
     if (index === this.index || index < 0 || index >= this.queue.length) return;
+    if (this.mode === "stream") void this.toQueue();
     this.queue.splice(index, 1);
     if (index < this.index) this.index--;
     this.emit();
@@ -270,12 +353,22 @@ export class Player {
     this.savePosition();
     this.index = index;
     this.finishedIndex = -1;
-    this.endSwap();
-    const kind = this.kindFor(t);
-    const src = kind === "clean" ? (t.clean_url as string) : t.url;
-    if (this.audio.src !== src) this.audio.src = src;
-    this.loaded = kind;
-    this.audio.currentTime = this.lastTime = this.resumePoint(t);
+    if (this.mode === "stream") {
+      const at = this.offset(index) + this.resumePoint(t) - (t.start_sec ?? 0);
+      const now = this.streamTime();
+      // Playing on across an item boundary arrives here a timeupdate late, already inside item
+      // `index`: seeking back would repeat a moment of audio.
+      const inside = now >= at && now < this.offset(index) + this.itemDuration();
+      if (this.audio.paused || !inside) this.setStreamTime(at);
+      this.publishPosition();
+    } else {
+      this.endSwap();
+      const kind = this.kindFor(t);
+      const src = kind === "clean" ? (t.clean_url as string) : t.url;
+      if (this.audio.src !== src) this.audio.src = src;
+      this.loaded = kind;
+      this.audio.currentTime = this.lastTime = this.resumePoint(t);
+    }
     this.updateMetadata();
     if (autoplay) {
       this.wantPlay = true;
@@ -311,6 +404,13 @@ export class Player {
   seek(positionSec: number): void {
     const t = this.current;
     if (!t) return;
+    if (this.mode === "stream") {
+      const p = Math.min(Math.max(0, positionSec), this.itemDuration());
+      this.setStreamTime(this.offset(this.index) + p);
+      this.publishPosition();
+      this.emit();
+      return;
+    }
     const start = t.start_sec ?? 0;
     const end = t.end_sec ?? Infinity;
     this.audio.currentTime = this.lastTime = Math.min(Math.max(start, start + positionSec), end);
@@ -338,16 +438,164 @@ export class Player {
     return this.preferClean && t.clean_url && !this.failedClean.has(t.id) ? "clean" : "original";
   }
 
+  /**
+   * Play a whole playlist as one HLS stream (docs/design/hls.md §5). `tracks[i]` starts at
+   * `stream.offsets[i]`; they stay the queue (state, Media Session, resume keys) and are the MP3
+   * fallback (H12). `startPosition` is seconds into tracks[startIndex]; by default it resumes like
+   * load(). Leave stream mode with load()/setQueue() or another setStream().
+   */
+  async setStream(
+    stream: StreamSource,
+    tracks: Track[],
+    startIndex = 0,
+    startPosition?: number,
+    autoplay = true,
+  ): Promise<void> {
+    const t = tracks[startIndex];
+    if (!t || stream.offsets.length !== tracks.length) {
+      await this.load(tracks, startIndex, autoplay); // malformed stream: never leave them without the story
+      if (startPosition !== undefined) this.seek(startPosition);
+      return;
+    }
+    this.savePosition();
+    this.leaveStream();
+    this.endSwap();
+    const gen = this.streamGen;
+    // Native Apple devices decide synchronously, so play() stays inside the user's tap.
+    if (this.hlsClass === undefined) {
+      this.hlsClass = appleNativeHls(this.audio) ? null : await loadHls();
+      if (gen !== this.streamGen) return; // another load/setStream won meanwhile
+    }
+    this.queue = [...tracks];
+    this.index = startIndex;
+    this.finishedIndex = -1;
+    this.mode = "stream";
+    this.stream = stream;
+    this.cleanStreamFailed = false;
+    this.loaded = this.streamKind();
+    const p = startPosition ?? this.resumePoint(t) - (t.start_sec ?? 0);
+    this.attach(
+      this.loaded === "clean" ? (stream.clean_url as string) : stream.url,
+      this.offset(startIndex) + Math.max(0, p),
+    );
+    this.updateMetadata();
+    this.publishPosition();
+    if (autoplay) {
+      this.wantPlay = true;
+      await this.audio.play().catch(() => undefined);
+    }
+    this.emit();
+  }
+
+  private streamKind(): "original" | "clean" {
+    return this.preferClean && this.stream?.clean_url && !this.cleanStreamFailed
+      ? "clean"
+      : "original";
+  }
+
+  /** Point the element (natively or through hls.js) at a stream, starting at stream time `at`. */
+  private attach(url: string, at: number): void {
+    this.hls?.destroy();
+    this.hls = null;
+    this.settleAt = this.lastTime = at;
+    const H = this.hlsClass;
+    if (!H) {
+      this.audio.src = url;
+      this.audio.currentTime = at;
+      return;
+    }
+    const hls = new H({ startPosition: at });
+    // hls.js reports fatal only after its own retries.
+    hls.on(H.Events.ERROR, (_e, d) => {
+      if (d.fatal && hls === this.hls) this.onStreamError();
+    });
+    hls.attachMedia(this.audio as unknown as HTMLMediaElement);
+    hls.loadSource(url);
+    this.hls = hls;
+  }
+
+  private leaveStream(): void {
+    this.streamGen++;
+    if (this.mode === "stream") {
+      this.savePosition();
+      this.index = -1; // saved: the next goTo must not save a stream time as a file time
+    }
+    this.hls?.destroy();
+    this.hls = null;
+    this.mode = "queue";
+    this.stream = null;
+    this.settleAt = null;
+  }
+
+  /** Clean stream fails → original stream, silently (H10). Anything else → the MP3 queue (H12). */
+  private onStreamError(): void {
+    if (this.loaded === "clean" && this.stream) {
+      this.cleanStreamFailed = true;
+      const at = this.settleAt ?? Math.max(this.audio.currentTime, this.lastTime);
+      this.swapTo(this.stream.url, "original", at);
+      return;
+    }
+    void this.toQueue();
+  }
+
+  /**
+   * Leave stream mode for the MP3 queue at the same item and position, keeping the play state.
+   * Synchronous up to the final seek, so callers may edit the queue right after calling it.
+   */
+  private async toQueue(): Promise<void> {
+    const { index, position } = this.state();
+    const playing = !this.audio.paused || this.wantPlay;
+    this.leaveStream();
+    this.endSwap();
+    await this.goTo(index, false);
+    this.seek(position);
+    if (playing) await this.play();
+  }
+
+  /** Stream time: the one we asked for until the element gets there. */
+  private streamTime(): number {
+    return this.settleAt ?? this.audio.currentTime;
+  }
+
+  private setStreamTime(at: number): void {
+    this.audio.currentTime = this.settleAt = this.lastTime = at;
+  }
+
+  private offset(i: number): number {
+    return this.stream?.offsets[i] ?? 0;
+  }
+
+  /** Stream length of the current item (its span rounded outward to the fragment grid, H2). */
+  private itemDuration(): number {
+    if (!this.stream || !this.current) return 0;
+    return (this.stream.offsets[this.index + 1] ?? this.stream.total) - this.offset(this.index);
+  }
+
+  /** The item playing at stream time `time`. */
+  private indexAt(time: number): number {
+    const o = this.stream?.offsets ?? [];
+    let i = 0;
+    while (i + 1 < o.length && (o[i + 1] as number) <= time) i++;
+    return i;
+  }
+
   /** Load another copy of the current track at the same position, keeping the play state. */
-  private swapTo(src: string, kind: "original" | "clean", at = this.audio.currentTime): void {
+  private swapTo(
+    src: string,
+    kind: "original" | "clean",
+    at = this.settleAt ?? this.audio.currentTime,
+  ): void {
     const wasPlaying = !this.audio.paused || this.wantPlay;
     this.savePosition();
     this.swapping = true;
     if (this.swapTimer) clearTimeout(this.swapTimer);
     this.swapTimer = setTimeout(() => this.endSwap(), SWAP_TIMEOUT_MS);
-    this.audio.src = src;
+    if (this.mode === "stream") this.attach(src, at);
+    else {
+      this.audio.src = src;
+      this.audio.currentTime = this.lastTime = at;
+    }
     this.loaded = kind;
-    this.audio.currentTime = this.lastTime = at;
     this.wantPlay = wasPlaying;
     if (wasPlaying) void this.audio.play().catch(() => undefined);
     this.emit();
@@ -363,6 +611,11 @@ export class Player {
 
   /** A clean copy that fails to load falls back to the original, silently (D7). */
   private onError(e: Event): void {
+    if (this.mode === "stream") {
+      e.stopImmediatePropagation(); // handled here (H10/H12): the site must not skip a track
+      this.onStreamError();
+      return;
+    }
     const t = this.current;
     if (!t || this.loaded !== "clean") return;
     e.stopImmediatePropagation();
@@ -377,6 +630,9 @@ export class Player {
       this.stopAtEnd = false;
       this.markFinished();
       this.audio.pause();
+      // The stream has already moved into the next item: rewind to its start, so it begins whole.
+      if (this.mode === "stream" && this.index + 1 < this.queue.length)
+        await this.goTo(this.index + 1, false);
       this.emit();
       return;
     }
@@ -403,7 +659,10 @@ export class Player {
     const t = this.current;
     if (!t || !this.store || !this.resumePositions || this.index === this.finishedIndex) return;
     if (this.swapping) return; // mid-swap currentTime may not be settled yet; the swap saved first
-    this.store.set(this.key(t), this.audio.currentTime);
+    // Keys and values are file times in both modes, so resume works across modes.
+    const at =
+      this.mode === "stream" ? (t.start_sec ?? 0) + this.state().position : this.audio.currentTime;
+    this.store.set(this.key(t), at);
   }
 
   private markFinished() {
@@ -416,6 +675,10 @@ export class Player {
     const t = this.current;
     if (!t) return;
     if (this.swapping) return;
+    if (this.mode === "stream") {
+      this.onStreamTime();
+      return;
+    }
     this.lastTime = this.audio.currentTime;
     if (t.end_sec !== undefined && this.audio.currentTime >= t.end_sec) {
       // A paused player at its end never advances by itself: after "end of this story" pauses,
@@ -433,6 +696,47 @@ export class Player {
       this.savePosition();
     }
     this.emit();
+  }
+
+  private onStreamTime() {
+    const time = this.audio.currentTime;
+    if (this.settleAt !== null) {
+      if (Math.abs(time - this.settleAt) > 1) return; // still loading/seeking: a stale time
+      this.settleAt = null;
+    }
+    this.lastTime = time;
+    const i = this.indexAt(time);
+    if (i === this.index + 1 && !this.audio.paused) {
+      void this.trackEnded(); // played into the next item: the current track has ended
+      return;
+    }
+    if (i !== this.index) {
+      // Moved by something other than our API (e.g. the element seeked by itself): follow it.
+      this.index = i;
+      this.finishedIndex = -1;
+      this.updateMetadata();
+      this.publishPosition();
+    } else if (Math.abs(time - this.lastSaved) >= this.saveEvery) {
+      this.lastSaved = time;
+      this.savePosition();
+    }
+    this.emit();
+  }
+
+  /** Lock screen shows the story's own length and position, as in queue mode (sites do that there). */
+  private publishPosition() {
+    if (this.mode !== "stream" || !this.session?.setPositionState) return;
+    const s = this.state();
+    if (!(s.duration > 0)) return;
+    try {
+      this.session.setPositionState({
+        duration: s.duration,
+        position: s.position,
+        playbackRate: 1,
+      });
+    } catch {
+      /* unsupported */
+    }
   }
 
   private updateMetadata() {
@@ -462,10 +766,11 @@ export class Player {
     on("previoustrack", () => void this.previous());
     on("seekbackward", (d) => this.seek(this.state().position - (d.seekOffset ?? 15)));
     on("seekforward", (d) => this.seek(this.state().position + (d.seekOffset ?? 15)));
-    on(
-      "seekto",
-      (d) => d.seekTime !== undefined && this.seek(d.seekTime - (this.current?.start_sec ?? 0)),
-    );
+    on("seekto", (d) => {
+      if (d.seekTime === undefined) return;
+      // Stream mode publishes the item position (positionState), so seekTime is item-relative.
+      this.seek(this.mode === "stream" ? d.seekTime : d.seekTime - (this.current?.start_sec ?? 0));
+    });
   }
 
   private emit() {

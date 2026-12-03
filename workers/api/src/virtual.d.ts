@@ -8,3 +8,7 @@ declare module "virtual:overrides" {
   const overrides: import("@goldstein/playlists/engine").Overrides;
   export default overrides;
 }
+declare module "virtual:hls" {
+  const hls: import("@goldstein/data").HlsIndex;
+  export default hls;
+}
