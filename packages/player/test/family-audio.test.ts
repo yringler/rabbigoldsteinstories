@@ -208,6 +208,34 @@ describe("FamilyAudio through the app", () => {
     expect(a.paused).toBe(false);
   });
 
+  it("ignores a late audio.player event for the previous recording of its session", () => {
+    // Bedtime's next story: the app's last position for story 1 (795 s into its file) arrived after story 2
+    // (51-290 s of another file) was loaded, and the core moved on again, past story 2.
+    const { win, player } = fakeApp();
+    const a = new FamilyAudio(new FakeElement() as unknown as HTMLAudioElement, win);
+    a.prepare(track("b1"));
+    a.src = `${STORY}/b1.mp3`;
+    void a.play();
+    player(a.session, "playing", { id: "b1", position: 795 });
+    a.prepare(track("b2"));
+    a.src = `${STORY}/b2.mp3`;
+    a.currentTime = 51;
+    void a.play();
+    const fired: string[] = [];
+    a.addEventListener("timeupdate", () => fired.push("timeupdate"));
+    a.addEventListener("pause", () => fired.push("pause"));
+    player(a.session, "playing", { id: "b1", position: 796 });
+    player(a.session, "idle", { id: "b1" });
+    expect(a.currentTime).toBe(51);
+    expect(a.paused).toBe(false);
+    expect(fired).toEqual([]);
+    player(a.session, "playing", { id: "b2", position: 52 });
+    expect(a.currentTime).toBe(52);
+    // "idle" without an id (the app does not know the session) still applies.
+    player(a.session, "idle", { id: "" });
+    expect(a.paused).toBe(true);
+  });
+
   it("an ended file fires pause then ended; a replay starts it over", () => {
     const { win, posted, player } = fakeApp();
     const a = new FamilyAudio(new FakeElement() as unknown as HTMLAudioElement, win);
