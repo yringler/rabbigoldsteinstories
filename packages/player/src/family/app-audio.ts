@@ -303,6 +303,10 @@ export class FamilyAudio extends EventTarget implements AudioLike {
 
   #onPlayer(d: AppEvent): void {
     if (d.session !== this.session) return;
+    // An event still on its way for the previous recording of this session (the app sends the position about once a
+    // second): read as the new one's, a position past its end_sec moved the player on a second time. An event without
+    // an id ("idle" for a session the app does not know) is for whatever this session plays.
+    if (d.id !== "" && this.#track !== null && d.id !== this.#track.id) return;
     if (d.rate && d.rate !== this.#rate && this.#viaApp) {
       this.#rate = d.rate;
       this.#fire("ratechange");
