@@ -82,6 +82,12 @@ export interface AudioLike {
   canPlayType?(type: string): string;
   /** Reported in the stream's Media Session position state (default 1). */
   readonly playbackRate?: number;
+  /** True while the family app plays this audio natively: streams are not used (the MP3 queue plays). */
+  readonly native?: boolean;
+  /** Told a queue track before its source is set (the family app adapter needs the recording's metadata). */
+  prepare?(track: Track): void;
+  /** The media element behind this (hls.js attaches to it). Absent for a plain element. */
+  readonly element?: HTMLMediaElement;
 }
 
 export interface PlayerOptions {
@@ -99,6 +105,7 @@ export interface PlayerOptions {
    * are written.
    */
   resumePositions?: boolean;
+  /** Media Session to drive; null for none. Default: navigator.mediaSession. */
   mediaSession?: MediaSession | null;
   /**
    * Play each track's `clean_url` when it has one (default false). Sites pass the stored
@@ -150,7 +157,7 @@ export class Player {
   private sleepTimer: ReturnType<typeof setTimeout> | null = null;
   private sleepAt: number | null = null;
   private stopAtEnd = false;
-  private readonly audio: AudioLike;
+  protected readonly audio: AudioLike;
   private readonly store: Store | undefined;
   private readonly saveEvery: number;
   private readonly finishedWithin: number;
@@ -191,10 +198,11 @@ export class Player {
     this.resumePositions = opts.resumePositions ?? true;
     this.preferClean = opts.preferClean ?? false;
     this.session =
-      opts.mediaSession ??
-      (typeof navigator !== "undefined" && "mediaSession" in navigator
-        ? navigator.mediaSession
-        : null);
+      opts.mediaSession !== undefined
+        ? opts.mediaSession
+        : typeof navigator !== "undefined" && "mediaSession" in navigator
+          ? navigator.mediaSession
+          : null;
     this.audio.preload = "metadata";
     // Registered first, before any site listener, so a clean-copy failure can be stopped here.
     this.audio.addEventListener("error", (e) => this.onError(e));
@@ -374,6 +382,7 @@ export class Player {
       this.endSwap();
       const kind = this.kindFor(t);
       const src = kind === "clean" ? (t.clean_url as string) : t.url;
+      this.audio.prepare?.(t);
       if (this.audio.src !== src) this.audio.src = src;
       this.loaded = kind;
       this.audio.currentTime = this.lastTime = this.resumePoint(t);
@@ -461,7 +470,8 @@ export class Player {
     autoplay = true,
   ): Promise<void> {
     const t = tracks[startIndex];
-    if (!t || stream.offsets.length !== tracks.length) {
+    // No stream through the family app (its player plays the MP3 queue, docs/family-app/02-technical.md §3.6).
+    if (!t || stream.offsets.length !== tracks.length || this.audio.native) {
       await this.load(tracks, startIndex, autoplay); // malformed stream: never leave them without the story
       if (startPosition !== undefined) this.seek(startPosition);
       return;
@@ -518,7 +528,7 @@ export class Player {
     hls.on(H.Events.ERROR, (_e, d) => {
       if (d.fatal && hls === this.hls) this.onStreamError();
     });
-    hls.attachMedia(this.audio as unknown as HTMLMediaElement);
+    hls.attachMedia(this.audio.element ?? (this.audio as unknown as HTMLMediaElement));
     hls.loadSource(url);
     this.hls = hls;
   }
@@ -609,6 +619,8 @@ export class Player {
     this.swapTimer = setTimeout(() => this.endSwap(), SWAP_TIMEOUT_MS);
     if (this.mode === "stream") this.attach(src, at);
     else {
+      const t = this.current;
+      if (t) this.audio.prepare?.(t);
       this.audio.src = src;
       this.audio.currentTime = this.lastTime = at;
     }
