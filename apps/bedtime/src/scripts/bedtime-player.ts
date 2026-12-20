@@ -13,7 +13,7 @@
  * mode (index/position/duration per story), so the rules above run unchanged on top of it; a stream
  * that fails falls back to the MP3 queue at the same story and position (H12).
  */
-import { getAiAudio, Player, type Track } from "@goldstein/player";
+import { FamilyAudio, getAiAudio, nativeAudioHost, Player, type Track } from "@goldstein/player";
 import type { Playlist } from "@goldstein/playlists";
 import {
   FADE_SEC,
@@ -77,7 +77,8 @@ function clearTrackPositions(): void {
 }
 
 export class BedtimePlayer extends Player {
-  readonly el: HTMLAudioElement;
+  /** The page's media: the element, or the family app's native player (inside the app). */
+  readonly el: FamilyAudio;
   private playlist: Playlist | null = null;
   private when = "tonight";
   private phase: Phase = "idle";
@@ -100,20 +101,24 @@ export class BedtimePlayer extends Player {
   private failures = 0;
   private lastSave = 0;
   private lastPositionState = 0;
-  private readonly volumeWritable = volumeIsWritable();
+  // Inside the family app the sleep timer's fade is not possible (no volume control there).
+  private readonly volumeWritable = !nativeAudioHost() && volumeIsWritable();
   private readonly watchers = new Set<(s: BedtimeState) => void>();
 
-  constructor(el: HTMLAudioElement) {
+  constructor(element: HTMLAudioElement) {
     // Bedtime resumes only from its session snapshot; per-track positions would make a story
     // start mid-way when a later playlist reaches it.
     super({
-      audio: el,
+      audio: new FamilyAudio(element),
       store,
       saveEverySec: 5,
       resumePositions: false,
       // AI-improved sound (docs/design/ai-audio.md §3.1): off unless the listener turned it on.
       preferClean: getAiAudio(store),
+      // Inside the family app the app's notification and lock-screen controls are the media session.
+      ...(nativeAudioHost() ? { mediaSession: null } : {}),
     });
+    const el = this.audio as FamilyAudio;
     this.el = el;
     el.preload = "auto";
     clearTrackPositions();
@@ -154,7 +159,7 @@ export class BedtimePlayer extends Player {
     });
     this.subscribe(() => this.notify());
     const ms =
-      typeof navigator !== "undefined" && "mediaSession" in navigator
+      typeof navigator !== "undefined" && "mediaSession" in navigator && !nativeAudioHost()
         ? navigator.mediaSession
         : null;
     if (ms) {
@@ -530,7 +535,7 @@ export class BedtimePlayer extends Player {
     const now = Date.now();
     if (now - this.lastPositionState < 1000) return;
     this.lastPositionState = now;
-    const ms = "mediaSession" in navigator ? navigator.mediaSession : null;
+    const ms = "mediaSession" in navigator && !nativeAudioHost() ? navigator.mediaSession : null;
     const s = this.state();
     if (!ms?.setPositionState || !(s.duration > 0)) return;
     try {

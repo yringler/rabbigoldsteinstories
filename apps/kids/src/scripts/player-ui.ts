@@ -3,7 +3,14 @@
  * visit, living inside #kp (transition:persist), so navigation never interrupts playback. The audio
  * element only ever talks to the media host through its own range requests: no fetch, no Web Audio.
  */
-import { Player, type PlayerState, type StreamSource, type Track } from "@goldstein/player";
+import {
+  FamilyAudio,
+  nativeAudioHost,
+  Player,
+  type PlayerState,
+  type StreamSource,
+  type Track,
+} from "@goldstein/player";
 import type { KidChapter } from "../lib/chapters.ts";
 import { clock } from "../lib/kinds.ts";
 import { groupInfo } from "../lib/queue.ts";
@@ -22,6 +29,8 @@ const MAX_QUEUE = 50;
 
 export class KidsPlayer {
   readonly audio: HTMLAudioElement;
+  /** What the player and the page drive: the element, or the family app's native player (inside the app). */
+  readonly media: FamilyAudio;
   readonly player: Player;
   private readonly root: HTMLElement;
   private readonly sheet: HTMLDialogElement;
@@ -44,13 +53,16 @@ export class KidsPlayer {
     this.audio.preload = "metadata";
     this.audio.setAttribute("aria-hidden", "true");
     root.append(this.audio);
+    this.media = new FamilyAudio(this.audio);
     this.player = new Player({
-      audio: this.audio,
+      audio: this.media,
       store: S.store,
       finishedWithinSec: 20,
       resumeBackSec: 3,
       // AI-improved sound (docs/design/ai-audio.md §3.2): set on /grown-ups, off by default.
       preferClean: S.getAiAudio(),
+      // Inside the family app the app's notification and lock-screen controls are the media session.
+      ...(nativeAudioHost() ? { mediaSession: null } : {}),
     });
     const sheet = $<HTMLDialogElement>(root, "[data-player-sheet]");
     if (!sheet) throw new Error("player sheet missing");
@@ -232,9 +244,9 @@ export class KidsPlayer {
       if (e.target === this.sheet) this.sheet.close();
     });
 
-    this.audio.addEventListener("error", () => this.onError());
-    this.audio.addEventListener("playing", () => this.hideError());
-    this.audio.addEventListener("timeupdate", () => this.skipSilence());
+    this.media.addEventListener("error", () => this.onError());
+    this.media.addEventListener("playing", () => this.hideError());
+    this.media.addEventListener("timeupdate", () => this.skipSilence());
     S.on("favs", () => this.renderHeart());
 
     // Queue list: play, remove, drag to reorder (pointer) or arrow keys on the handle.
@@ -258,8 +270,8 @@ export class KidsPlayer {
   }
 
   private applySpeed(s: number): void {
-    this.audio.defaultPlaybackRate = s;
-    this.audio.playbackRate = s;
+    this.media.defaultPlaybackRate = s;
+    this.media.playbackRate = s;
     const label = $(this.root, "[data-p-speed-label]");
     if (label) label.textContent = `${s}×`;
     $(this.root, "[data-p-speed]")?.setAttribute("aria-label", `Speed: ${s} times. Change speed`);
@@ -343,12 +355,17 @@ export class KidsPlayer {
       // A chapter split into ranges is done only after its last range.
       S.saveProgress(t.id, g.last ? g.pos : Math.min(g.pos, g.dur * 0.9), g.dur, now);
     }
-    if ("mediaSession" in navigator && s.duration > 0 && Number.isFinite(s.position)) {
+    if (
+      "mediaSession" in navigator &&
+      !nativeAudioHost() &&
+      s.duration > 0 &&
+      Number.isFinite(s.position)
+    ) {
       try {
         navigator.mediaSession.setPositionState({
           duration: s.duration,
           position: Math.min(s.position, s.duration),
-          playbackRate: this.audio.playbackRate || 1,
+          playbackRate: this.media.playbackRate || 1,
         });
       } catch {
         /* unsupported */
@@ -415,7 +432,7 @@ export class KidsPlayer {
     box.innerHTML = "";
     const chapters = this.extra?.c ?? [];
     const start = t.start_sec ?? 0;
-    const end = t.end_sec ?? (Number.isFinite(this.audio.duration) ? this.audio.duration : 0);
+    const end = t.end_sec ?? (Number.isFinite(this.media.duration) ? this.media.duration : 0);
     if (!(end > start)) return;
     for (const c of chapters) {
       if (c.s <= start + 1 || c.s >= end) continue;
@@ -604,7 +621,7 @@ export class KidsPlayer {
   }
 
   private onError(): void {
-    if (!this.audio.getAttribute("src")) return;
+    if (!this.media.getAttribute("src")) return;
     const box = $(this.root, "[data-p-error]");
     if (box) box.hidden = false;
     this.toast("This one isn't working right now.");
@@ -627,14 +644,15 @@ export class KidsPlayer {
     this.hideError();
     const s = this.player.state();
     const pos = s.position;
-    this.audio.load();
+    this.media.load();
     this.player.seek(pos);
     void this.player.play();
   }
 
   /** Media Session artwork: the generated cover rasterised to a 512×512 PNG (same-origin SVG). */
   private async setArtwork(t: Track): Promise<void> {
-    if (!("mediaSession" in navigator) || typeof MediaMetadata === "undefined") return;
+    if (!("mediaSession" in navigator) || typeof MediaMetadata === "undefined" || nativeAudioHost())
+      return;
     if (this.artworkFor === `${t.id}@${t.start_sec ?? 0}`) return;
     this.artworkFor = `${t.id}@${t.start_sec ?? 0}`;
     const meta = () =>

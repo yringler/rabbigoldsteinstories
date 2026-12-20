@@ -4,9 +4,11 @@
  * at import time.
  */
 import {
+  FamilyAudio,
   Player,
   createStore,
   getAiAudio,
+  nativeAudioHost,
   setAiAudio,
   type Store,
   type StreamSource,
@@ -16,13 +18,14 @@ import type { LibCatalog, RecInfo } from "../lib/types.ts";
 
 declare global {
   interface Window {
-    __gsl?: { player: Player; audio: HTMLAudioElement };
+    __gsl?: { player: Player; audio: FamilyAudio };
   }
 }
 
 export const store: Store = createStore("library");
 
-export function audio(): HTMLAudioElement {
+/** The page's audio: the element, or the family app's native player inside the app (same members). */
+export function audio(): FamilyAudio {
   return ensure().audio;
 }
 
@@ -30,11 +33,17 @@ export function player(): Player {
   return ensure().player;
 }
 
-function ensure(): { player: Player; audio: HTMLAudioElement } {
+function ensure(): { player: Player; audio: FamilyAudio } {
   if (!window.__gsl) {
-    const a = new Audio();
+    const a = new FamilyAudio(new Audio());
     a.preload = "metadata";
-    const p = new Player({ audio: a, store, preferClean: getAiAudio(store) });
+    const p = new Player({
+      audio: a,
+      store,
+      preferClean: getAiAudio(store),
+      // Inside the family app the app's notification and lock-screen controls are the media session.
+      ...(nativeAudioHost() ? { mediaSession: null } : {}),
+    });
     window.__gsl = { player: p, audio: a };
   }
   return window.__gsl;
