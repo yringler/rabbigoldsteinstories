@@ -71,6 +71,25 @@ const moon = `<svg viewBox="0 0 48 48" width="26" height="26" aria-hidden="true"
       </>
     )}
     <ClientRouter fallback="swap" />
+    <!-- Page views for stats.torahlearningtools.com (Counterscale, torahlearningtools repo apps/stats): no cookies,
+         nothing personal. Site ID = host. Not on other hosts (local, staging), not in the Android or family apps. -->
+    <script is:inline>
+      (function () {
+        function load() {
+          var h = location.hostname.replace(/^www\./, "");
+          if (!/(^|\.)(torahlearningtools|shaarhayichudresources)\.com$/.test(h)) return;
+          if (document.getElementById("counterscale-script")) return;
+          if ("TLTFamily" in window || /TorahLearningTools(Android|Family)\//.test(navigator.userAgent)) return;
+          var s = document.createElement("script");
+          s.id = "counterscale-script";
+          s.src = "https://stats.torahlearningtools.com/tracker.js";
+          s.setAttribute("data-site-id", h);
+          document.head.appendChild(s);
+        }
+        if (document.readyState === "complete") load();
+        else addEventListener("load", load);
+      })();
+    </script>
   </head>
   <body data-page={page}>
     <a class="skip" href="#main">
