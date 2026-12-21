@@ -24,3 +24,15 @@ describe("clean_url on kids tracks", () => {
     expect(recTrack({ ...r, cl: 1 }).clean_url).toBe(clean);
   });
 });
+
+describe("recTrack range", () => {
+  it("keeps the content start and end", () => {
+    const r: Rec = { id: "abcdef0123", t: "T", k: "show", d: 60, a: 4, v: 0, u: url, r: 0 };
+    const whole = recTrack(r);
+    expect(whole.start_sec).toBe(0);
+    expect("end_sec" in whole).toBe(false);
+    const ranged = recTrack({ ...r, s: 12.5, e: 1500 });
+    expect(ranged.start_sec).toBe(12.5);
+    expect(ranged.end_sec).toBe(1500);
+  });
+});

@@ -211,8 +211,7 @@
    "audience": "high"
   },
   "needs_human_review": [
-   "Series assigned from narrator and weekly format (no theme song in this file).",
-   "Part 2 is likely 'Broommaker 2' in Stories; link it in pass 2."
+   "Series assigned from narrator and weekly format (no theme song in this file)."
   ],
   "method": "llm",
   "model": "claude-opus-5-5",
@@ -239,6 +238,13 @@
    "evidence": "content",
    "confidence": 0.9,
    "note": "'The Mysterious Broommaker(1)': complete read-aloud telling of the same story."
+  },
+  {
+   "type": "part_of_set",
+   "target_id": "4cd46a949c",
+   "evidence": "filename",
+   "confidence": 0.95,
+   "note": "Part 2: 'Broommaker 2'."
   }
  ],
  "media": {

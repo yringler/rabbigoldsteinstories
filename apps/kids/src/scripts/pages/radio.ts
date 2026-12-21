@@ -60,7 +60,7 @@ export function initRadio(root: HTMLElement, rerender: boolean): void {
       if (!r) return;
       void window.kidsPlayer?.play({
         tracks: [recTrack(r)],
-        mode: "single",
+        mode: "replace",
         source: "Uncle Yossi's radio show",
       });
       window.kidsPlayer?.toast(r.t);

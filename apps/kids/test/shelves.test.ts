@@ -13,6 +13,7 @@ import {
   type SearchDocument,
   processTerm,
 } from "../src/lib/search.ts";
+import { groupFilterValues, withWholeSets } from "../src/lib/pool.ts";
 import { chooseRun, setTitle, storyRanges, type SerialIndexEntry } from "../src/lib/serials.ts";
 import { storyOfTheDay } from "../src/lib/sotd.ts";
 import * as S from "../src/scripts/state.ts";
@@ -131,6 +132,78 @@ describe("serials (§4.4)", () => {
     expect(groupInfo(q, 2, 10, 50)).toMatchObject({ n: 2, of: 2, last: true });
   });
 
+  it("every multi-part item in the pool links to its other parts", () => {
+    // Pool items that say they are a part (classification.part or "Part N" in the title) but have no
+    // other part in the archive to link to. (f069679286, "Pesach in Lubavitch ..., Part 1", has no
+    // Part 2 in the archive either, but it is Yiddish and so never in the kid pool.)
+    const ALLOW: Record<string, string> = {};
+    const unlinked = m.pool
+      .filter((k) => k.item.classification.part || /\bPart\s+\d+\b/i.test(k.title))
+      .filter((k) => !m.chapterOf.has(k.id))
+      .map((k) => k.id);
+    expect(unlinked.filter((id) => !(id in ALLOW))).toEqual([]);
+    expect(Object.keys(ALLOW).filter((id) => !unlinked.includes(id))).toEqual([]);
+  });
+
+  it("If you can see 1 part, you can see all (owner, 2026-12-21)", () => {
+    // The Ohr HaChayim and the Mirror: Part 2 has a strong advisory, and joins because Part 1 is in.
+    expect(m.poolIds.has("541d613537")).toBe(true);
+    expect(m.chapterOf.get("7357664ac4")?.next).toBe("541d613537");
+    expect(m.chapterOf.get("541d613537")?.prev).toBe("7357664ac4");
+    const p1 = m.items.get("7357664ac4");
+    const p2 = m.items.get("541d613537");
+    // Bands use the set's values; the page keeps Part 2's own age and advisories.
+    expect(p2?.vis).toEqual(p1?.vis);
+    expect(p2?.age).toBe(8);
+    expect(p2?.adv).toBe(2);
+    expect(p2?.item.audience.advisories.some((a) => a.severity === "strong")).toBe(true);
+    // A Part 1 from another telling leads into this telling's Part 2 (owner, 2026-12-21).
+    expect(m.chapterOf.get("bdbaa10fa4")?.next).toBe("db30dda6bf");
+    // Every part of a set is in a variant when any part is.
+    for (const s of m.serials.filter((x) => x.type === "set")) {
+      const vis = s.chapters.map((c) => (c.id ? m.items.get(c.id)?.vis.join("") : undefined));
+      expect(new Set(vis.filter(Boolean)).size).toBe(1);
+    }
+  });
+
+  it("whole sets: only level and strong advisories are waived, and only next to an admitted part", () => {
+    const item = (id: string, over: Record<string, unknown> = {}) =>
+      ({
+        id,
+        language: { primary: "en" },
+        audience: { level: "children", advisories: [] },
+        classification: { content_type: "story_chapter" },
+        derived: { preferred_copy: true },
+        ...over,
+      }) as never;
+    const strong = { audience: { level: "children", advisories: [{ severity: "strong" }] } };
+    const adult = { audience: { level: "teens_adults", advisories: [] } };
+    const yi = { language: { primary: "yi" } };
+    const items = [
+      item("a1"),
+      item("a2", strong),
+      item("a3", adult),
+      item("a4", yi),
+      item("b1", strong),
+      item("b2", adult),
+    ];
+    const groups = new Map([
+      ["set:a", ["a1", "a2", "a3", "a4"]],
+      ["set:b", ["b1", "b2"]],
+    ]);
+    expect([...withWholeSets(items, groups)].sort()).toEqual(["a1", "a2", "a3"]);
+    const f = groupFilterValues(
+      new Map([
+        ["a1", { age: 7, adv: 1 }],
+        ["a2", { age: 8, adv: 2 }],
+        ["c1", { age: 4, adv: 0 }],
+      ]),
+      groups,
+    );
+    expect(f.get("a2")).toEqual({ age: 7, adv: 1 });
+    expect(f.get("c1")).toEqual({ age: 4, adv: 0 });
+  });
+
   it("set titles drop the part suffix", () => {
     expect(setTitle("The Four Chochmos, Part 1 (Chanukah)")).toBe("The Four Chochmos");
     expect(setTitle("Kesser Tefillah, Part 1: Meir's Dream of Hashem's Crown")).toBe(
@@ -161,8 +234,9 @@ describe("shelves (§4.1)", () => {
 
   it("band counts (recomputed for §8.1 with the owner's Little rule)", () => {
     const c = countsByVariant(m.pool);
-    expect(c.b).toBe(1033);
-    expect(c).toEqual({ l: 512, k: 828, b: 1033, lg: 445, kg: 500, bg: 516 });
+    expect(c.b).toBe(1034);
+    // Parts of a set share the set's most permissive age and advisory for bands (owner, 2026-12-21).
+    expect(c).toEqual({ l: 515, k: 842, b: 1034, lg: 448, kg: 509, bg: 525 });
   });
 });
 
@@ -227,7 +301,7 @@ describe("search (§6.5, criteria 22, 23)", () => {
     expect(processTerm("besht")).toEqual(["baal", "shem", "tov"]);
   });
   it("indexes only pool items (band filtering happens on the client from index.json)", () => {
-    expect(ms.documentCount).toBe(1033);
+    expect(ms.documentCount).toBe(1034);
   });
 });
 

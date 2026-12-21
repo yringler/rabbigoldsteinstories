@@ -13,10 +13,12 @@ export interface Rec {
   k: Kind;
   /** Playable seconds (content end − content start). */
   d: number;
-  /** age_min. */
+  /** age_min for bands (a set's parts share the most permissive value, owner 2026-12-21). */
   a: number;
-  /** Highest advisory: 0 none, 1 mild, 2 moderate. */
+  /** Highest advisory for bands and Gentle: 0 none, 1 mild, 2 moderate (shared like `a`). */
   v: Adv;
+  /** The item's own highest advisory, only when it differs from `v` (drives the card's "i" mark). */
+  va?: Adv;
   /** Audio URL (media.url). */
   u: string;
   /** Content start / end (only when not 0 / the file end). */
@@ -85,7 +87,8 @@ export interface CardOpts {
 export function cardHtml(r: Rec, o: CardOpts = {}): string {
   const vis = (o.vis ?? variantsOf(r.a, r.v)).join(" ");
   const lazy = o.lazy === false ? "" : ` loading="lazy" decoding="async"`;
-  const adv = r.v === 2 ? `<span class="adv-i" title="Has a note for grown-ups">i</span>` : "";
+  const adv =
+    (r.va ?? r.v) === 2 ? `<span class="adv-i" title="Has a note for grown-ups">i</span>` : "";
   const kicker = o.kicker ? `<span class="kicker">${esc(o.kicker)}</span>` : "";
   const f = o.f && o.f.length ? ` data-f="${esc(o.f.join(" "))}"` : "";
   return (

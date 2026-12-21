@@ -71,6 +71,11 @@
    "story_key": "torah-the-best-thing-of-all",
    "story_title": "Torah, the Best Thing of All",
    "chapter": 1
+  },
+  "part": {
+   "set_key": "torah-the-best-thing-of-all",
+   "part_number": 1,
+   "of": 2
   }
  },
  "language": {
@@ -145,9 +150,7 @@
    "date": "high",
    "audience": "high"
   },
-  "needs_human_review": [
-   "Part 2 not in this batch; confirm the part number and link it in pass 2."
-  ],
+  "needs_human_review": [],
   "method": "llm",
   "model": "claude-opus-5-5",
   "filled_at": "2026-11-25T14:09:31Z"

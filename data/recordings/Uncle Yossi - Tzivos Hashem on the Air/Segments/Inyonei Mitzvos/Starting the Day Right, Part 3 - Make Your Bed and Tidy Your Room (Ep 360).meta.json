@@ -60,7 +60,12 @@
   },
   "collections": [
    "Inyonei Mitzvos"
-  ]
+  ],
+  "part": {
+   "set_key": "morning-routine",
+   "part_number": 3,
+   "of": 3
+  }
  },
  "audience": {
   "level": "young_children",
@@ -94,6 +99,27 @@
    "confidence": 0.9,
    "offset_sec": 1403,
    "note": "Episode 360 (filename number); clip = 1403-1550 s of the episode."
+  },
+  {
+   "type": "part_of_set",
+   "target_id": "45b8ad173e",
+   "evidence": "filename",
+   "confidence": 0.95,
+   "note": "'Morning Routine-1 358'."
+  },
+  {
+   "type": "part_of_set",
+   "target_id": "a04a4cbaa0",
+   "evidence": "filename",
+   "confidence": 0.95,
+   "note": "'Morning Routine-2 359'."
+  },
+  {
+   "type": "continues",
+   "target_id": "a04a4cbaa0",
+   "evidence": "content",
+   "confidence": 0.95,
+   "note": "Opens 'as we learned last week, third, to wash negel vasser' and goes on to the next step."
   }
  ],
  "language": {

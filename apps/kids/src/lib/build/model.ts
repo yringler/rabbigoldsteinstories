@@ -23,7 +23,7 @@ import {
   inVariant,
   kindOf,
 } from "../kinds.ts";
-import { hasKidPage, inKidPool } from "../pool.ts";
+import { groupFilterValues, hasKidPage, partGroups, withWholeSets } from "../pool.ts";
 import type { KidsIndex, Rec } from "../records.ts";
 import {
   type Serial,
@@ -31,6 +31,7 @@ import {
   type SetMember,
   buildRadioSerial,
   buildSets,
+  setSlug,
 } from "../serials.ts";
 import { type SimResult, computeSimilar, featuresOf } from "../similar.ts";
 import {
@@ -51,8 +52,15 @@ export interface KItem {
   title: string;
   kind: Kind;
   inPool: boolean;
+  /** The item's own age_min and highest advisory (shown on its page). */
   age: number;
   adv: Adv;
+  /**
+   * Values the bands and the Gentle filter use: the most permissive of the item's set or serial
+   * (owner, 2026-12-21: "If you can see 1 part, you can see all"), else age / adv.
+   */
+  fAge: number;
+  fAdv: Adv;
   vis: Variant[];
   byline: string | null;
   /** Hero ids (central/appears, confirmed vocabulary entries only). */
@@ -148,9 +156,12 @@ function buildModel(): Model {
   const vget = (list: string, id: string) => vmap.get(list)?.get(id);
 
   const raw = loadCatalog().map((c) => loadItem(c.id));
-  const pageItems = raw.filter(hasKidPage);
-  const poolRaw = pageItems.filter(inKidPool);
-  const poolIdSet = new Set(poolRaw.map((i) => i.id));
+  const serialsIndex = loadIndex("serials") as SerialsIndex | null;
+  // Rules 2–6 plus rule 7: every part of a set or serial joins when one part is in (pool.ts).
+  const partSets = partGroups(raw, serialsIndex?.serials ?? []);
+  const poolIdSet = withWholeSets(raw, partSets);
+  const pageItems = raw.filter((i) => hasKidPage(i) || poolIdSet.has(i.id));
+  const poolRaw = pageItems.filter((i) => poolIdSet.has(i.id));
 
   // Story-of-the-Day order: sha256(id).
   const rankOf = new Map(
@@ -161,7 +172,6 @@ function buildModel(): Model {
   );
 
   // Serials and sets.
-  const serialsIndex = loadIndex("serials") as SerialsIndex | null;
   const radio = (serialsIndex?.serials ?? [])
     .map((s) => buildRadioSerial(s, (id) => poolIdSet.has(id)))
     .filter((s): s is Serial => s !== null);
@@ -174,7 +184,8 @@ function buildModel(): Model {
       part_number: i.classification.part?.part_number ?? 1,
       of: i.classification.part?.of,
     }));
-  const sets = buildSets(setMembers, new Set(radio.map((r) => r.key)));
+  const radioKeys = new Set(radio.map((r) => r.key));
+  const sets = buildSets(setMembers, radioKeys);
   const serials = [...radio, ...sets];
   const serialByKey = new Map(serials.map((s) => [s.key, s]));
 
@@ -222,6 +233,26 @@ function buildModel(): Model {
         next: present[i + 1]?.id ?? null,
         type: "set",
       });
+    });
+  }
+  // Other copies of a part (a second telling, a shorter version): buildSets keeps one item per part
+  // number, so link the rest to the nearest other parts by number (never to themselves).
+  for (const m of setMembers) {
+    if (chapterOf.has(m.id)) continue;
+    const s = serialByKey.get(setSlug(m.set_key, radioKeys));
+    if (s?.type !== "set") continue;
+    const others = s.chapters.filter(
+      (c): c is typeof c & { id: string } => c.id !== null && c.id !== m.id,
+    );
+    chapterOf.set(m.id, {
+      serialKey: s.key,
+      serialTitle: s.title,
+      n: m.part_number,
+      ns: [m.part_number],
+      of: s.chapters.length,
+      prev: others.filter((c) => c.n < m.part_number).at(-1)?.id ?? null,
+      next: others.find((c) => c.n > m.part_number)?.id ?? null,
+      type: "set",
     });
   }
   // Better chapter titles for radio serials: the story segment's title.
@@ -291,21 +322,36 @@ function buildModel(): Model {
     return it.classification.speakers.includes("rabbi_chaim_levi_goldstein") ? "coral" : "grape";
   };
 
-  const items = new Map<string, KItem>();
-  for (const it of pageItems) {
-    const kind = kindOf(it.classification.content_type, it.classification.story_type);
-    if (!kind) continue;
-    const adv = advCode(
+  // Own age and advisory code per page item; strong (only parts admitted by rule 7) codes as 2.
+  const ownOf = (it: PublicItem) => ({
+    age: it.audience.age_min,
+    adv: advCode(
       it.audience.advisories.reduce<string>(
         (m, a) =>
-          a.severity === "moderate" || m === "moderate"
+          a.severity === "moderate" || a.severity === "strong" || m === "moderate"
             ? "moderate"
             : a.severity === "mild"
               ? "mild"
               : m,
         "none",
       ),
-    );
+    ),
+  });
+  // Shared band values for part sets only: radio serial chapters are whole episodes, whose own
+  // advisories often come from other segments, so they keep their own values (§8.1 serial rule).
+  const filterOf = groupFilterValues(
+    new Map(poolRaw.map((i) => [i.id, ownOf(i)])),
+    new Map([...partSets].filter(([k]) => k.startsWith("set:"))),
+  );
+
+  const items = new Map<string, KItem>();
+  for (const it of pageItems) {
+    const kind = kindOf(it.classification.content_type, it.classification.story_type);
+    if (!kind) continue;
+    const { age, adv } = ownOf(it);
+    const f = filterOf.get(it.id) ?? { age, adv };
+    const fAge = f.age;
+    const fAdv = advCode(f.adv === 0 ? "none" : f.adv === 1 ? "mild" : "moderate");
     const seed = serialSeed.get(it.id);
     const seedItem = seed ? (byId.get(seed.first) ?? it) : it;
     const seedKind =
@@ -323,7 +369,6 @@ function buildModel(): Model {
       chapter: chapterNum ?? undefined,
     };
     const isSerialChapter = Boolean(it.classification.serial?.chapter);
-    const age = it.audience.age_min;
     items.set(it.id, {
       item: it,
       id: it.id,
@@ -332,7 +377,9 @@ function buildModel(): Model {
       inPool: poolIdSet.has(it.id),
       age,
       adv,
-      vis: VARIANTS.filter((v) => inVariant(age, adv, v)),
+      fAge,
+      fAdv,
+      vis: VARIANTS.filter((v) => inVariant(fAge, fAdv, v)),
       byline: bylineOf(it.classification.speakers),
       heroes: heroesOf(it),
       dur: it.content_end_sec - it.content_start_sec,
@@ -529,11 +576,12 @@ function toRec(k: KItem, ch: ChapterLink | undefined): Rec {
     t: k.title,
     k: k.kind,
     d: Math.round(k.dur),
-    a: k.age,
-    v: k.adv,
+    a: k.fAge,
+    v: k.fAdv,
     u: it.media.url,
     r: k.rank,
   };
+  if (k.adv !== k.fAdv) r.va = k.adv;
   if (it.content_start_sec > 0) r.s = it.content_start_sec;
   if (it.content_end_sec < it.duration_sec) r.e = it.content_end_sec;
   if (k.byline === "Uncle Yossi") r.b = 0;

@@ -221,14 +221,16 @@ describe("generator on the real pool", () => {
 
   it("plays Chanukah stories when Chanukah is near; seasonal ≤ 40%, nothing out of season in a head (criterion 11)", () => {
     // The first night Chanukah counts as "near" (3 days before): every type with at least three
-    // eligible Chanukah stories plays one. (By 2026-12-06, the spec's example night, types with few distinct
+    // eligible Chanukah stories plays one. Stories only (docs/sites/bedtime.md "Seasons"): talk
+    // segments get no "near" pull, so a type whose Chanukah units are all segments (Little Ones)
+    // may or may not draw one. (By 2026-12-06, the spec's example night, types with few distinct
     // Chanukah stories have used them within their cooldown; cooldowns win over the boost.)
     const first = sim.history.find((x) => seasonFor(x.date).active.get("chanukah") === "near")!;
     expect(first.date).toBe("2026-12-01");
     for (const p of first.playlists) {
       const r = recipe(p.type);
       const eligibleChanukah = pool.units.filter(
-        (u) => r.eligible(u) && u.calendar.includes("chanukah"),
+        (u) => r.eligible(u) && segmentGroup(u) === null && u.calendar.includes("chanukah"),
       );
       if (eligibleChanukah.length >= 3)
         expect(

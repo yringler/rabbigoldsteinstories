@@ -62,9 +62,9 @@
    "note": "'We have just celebrated the very special birthday of the Rebbe Rashab'; year not stated."
   },
   "part": {
-   "set_key": "meayin-yavo-ezri",
+   "set_key": "hashem-knows-how-to-help-you",
    "part_number": 1,
-   "of": null
+   "of": 2
   },
   "collections": [
    "Story Videos"
@@ -246,6 +246,13 @@
    "evidence": "content",
    "confidence": 0.9,
    "note": "Same story, another telling: 'Just for Hashem: A Chof Cheshvan Class and the Story of Reb Shmuel Brin' (Stories), told by unknown teller."
+  },
+  {
+   "type": "part_of_set",
+   "target_id": "db30dda6bf",
+   "evidence": "content",
+   "confidence": 0.85,
+   "note": "Part 2 is from another telling of the same story: 'Hashem Knows How to Help You, Part 2' (owner, 2026-12-21)."
   }
  ],
  "language": {
@@ -292,7 +299,6 @@
    "audience": "high"
   },
   "needs_human_review": [
-   "Part 2 of 'Me'ayin Yavo Ezri' not in this batch; link the set in pass 2.",
    "Narrator says he teaches a class of five- and six-year-old boys: an identity clue."
   ]
  },

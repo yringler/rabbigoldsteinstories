@@ -181,6 +181,10 @@ export function setTitle(firstTitle: string): string {
   return t || firstTitle;
 }
 
+/** The page key of a part set: its set_key, or `set-<set_key>` when a radio serial already uses it. */
+export const setSlug = (setKey: string, reserved: ReadonlySet<string>): string =>
+  reserved.has(setKey) ? `set-${setKey}` : setKey;
+
 /** Multi-part sets with at least two parts in the pool. One item per part number (first by id). */
 export function buildSets(members: readonly SetMember[], reserved: ReadonlySet<string>): Serial[] {
   const by = new Map<string, SetMember[]>();
@@ -207,7 +211,7 @@ export function buildSets(members: readonly SetMember[], reserved: ReadonlySet<s
       );
     }
     const first = parts.get(Math.min(...parts.keys()));
-    const slug = reserved.has(key) ? `set-${key}` : key;
+    const slug = setSlug(key, reserved);
     out.push({
       key: slug,
       title: setTitle(first?.title ?? key),

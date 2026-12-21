@@ -267,7 +267,7 @@ No storyteller browse. Item pages show "Told by Uncle Yossi" (`rabbi_yosef_golds
 ### 6.1 Layout (single column, same for all kinds)
 1. **Cover** (§8.4), title (max 2 lines, then ellipsis; full title in the `title` attribute), byline, pills: duration, "Ages N+" (`age_min`), kind.
 2. **Play button**, 88 px, primary colour. For a `show`, a second button of equal weight: **"Jump to the story"**, which seeks to the first segment of type `story_intro`, `story` or `story_chapter`. For a serial chapter, "Jump to the story" skips the recap: it seeks to the first `story` or `story_chapter` segment.
-3. Row of three actions: **Heart** (favourite), **Play next** (adds after the current queue item), **Share** (Web Share API with the page URL; hidden if unsupported).
+3. Row of actions: **Heart** (favourite), **Part N+1** (a link to the next part's page; "Next chapter" for a radio serial; only when the next part is in the kid pool), **Share** (Web Share API with the page URL; hidden if unsupported). There is no "Play next" button (owner, 2026-12: "next" means the next part).
 4. **What it's about**: `display.summary_short`.
 5. **What we learn**: `display.lesson` in a highlighted card with a lightbulb icon. This is the kid-facing text; show it above the fold on tablets.
 6. **Chapters** (items with segments; all 410 shows have them, median 10 per show): a tappable list; tapping seeks and plays. Icon and generic label by segment `type`:
@@ -343,8 +343,8 @@ Measured on the 1,035-item pool with exactly this formula: the 6th-best score ha
 - **Persistent mini-player** above the tab bar on every page: cover thumbnail, title (1 line), play/pause (56 px), skip-back-15 s, a thin progress line. Tapping it opens the full player sheet. **Audio must not stop or restart on navigation**, so the site is a client-routed app (or uses persisted elements across view transitions) with exactly one `<audio>` element for its lifetime.
 - **Audio source:** `<audio src="media.url" preload="metadata">`. No `fetch()`, no Web Audio, no waveform analysis: the media host sends no CORS headers. Seeking relies on range requests.
 - **Full player sheet:** large cover, title, scrub bar with **chapter ticks** at segment starts and the current chapter's label above it, −15 s / play / +30 s (each at least 64 px), previous/next chapter, heart, speed (0.8×, 1×, 1.25×; default 1×), **sleep timer** (15 min, 30 min, end of this story), and the queue.
-- **Queue ("Up next"):** a simple ordered list, max 50, shown in the sheet with drag handles and remove buttons. It is filled by: "Play all" on a tag page, a playlist, a serial, or "Play next". Tapping Play on a single item replaces the current item and keeps the rest of the queue. Queue entries may carry `start_sec` and `end_sec` (serial story-only mode, playlists, clip parents).
-- **Auto-advance:** on in serials, playlists and "Play all" queues. For a single story with an empty queue, playback stops at the end and the sheet shows "Next chapter" if one exists, else the first three "More like this" cards. No endless autoplay into unrelated content.
+- **Queue ("Up next"):** a simple ordered list, max 50, shown in the sheet with drag handles and remove buttons. It is filled by: "Play all" on a tag page, a playlist, a serial, or a story's next part. Every Play replaces the whole queue. Queue entries may carry `start_sec` and `end_sec` (serial story-only mode, playlists, clip parents).
+- **Auto-advance:** on in serials, playlists and "Play all" queues. A story with a next part continues into it: when the last queued item has a next part (`kids/item/<id>.json` `n`, in the child's band) that is not queued yet, the player adds it to the end of the queue, so the end of the story, Next chapter and lock-screen Next all move into it, and the chain stops at the last part. Not in a playlist's HLS stream. Otherwise playback stops at the end and the sheet shows the first three "More like this" cards (or a "Next chapter" card when the next part exists but is outside the band). No endless autoplay into unrelated content. The sheet's Next chapter button is disabled only when no chapter mark is ahead and nothing is queued after the current item.
 - **Content end:** if the export gives `content_end_sec` (derived from the internal `quality.trim`), the item is treated as ended there. The audio file is never altered.
 - **Progress:** position saved every 5 s and on pause; resume from the saved position minus 3 s; an item is "finished" at 95% or within 20 s of the end.
 - **Media Session API:** title, artist (the byline), generated cover PNG artwork, play/pause/seek/next handlers, so lock-screen and headphone controls work.
@@ -384,7 +384,7 @@ No accounts, no server state, no analytics that identify a child, no cookies.
 - 606 of 1,184 items have none. Among the 1,035 pool items, 515 have none and 155 have at least one moderate or strong. Most common flags archive-wide: `persecution` 212, `peril_violence` 176, `death` 152, `kidnapping_captivity` 80, `family_hardship` 75.
 - **Parent note:** shown on the item page "For grown-ups" block. On cards, an item with a moderate advisory carries a small "i" corner mark (Big Kids band only, since other bands exclude them).
 - **Filter:** the single "Gentle stories only" switch on `/grown-ups` restricts every band to items with zero advisories (515 in the whole pool). There is no per-flag filter here; that belongs to the reference library.
-- Items with a `strong` advisory (3 advisories archive-wide) are excluded from the kid pool.
+- Items with a `strong` advisory (3 advisories archive-wide) are excluded from the kid pool, unless another part of the same set is in it (§9 rule 7).
 
 ### 8.3 Palette and type
 
@@ -441,8 +441,12 @@ Every cover is an SVG composed at build time from the item's tags, also rasteris
 4. `content_type` not in `shiur`, `fragment`, `promo`, `family_recording`.
 5. Not the source of a `superseded_by` relation (58 in pool; they appear only under "Other versions").
 6. No advisory with severity `strong`.
+7. **Whole sets (owner, 2026-12-21: "If you can see 1 part, you can see all. It's rabbi goldstein, even scary or whatever isn't like totally out"):** when any part of a `classification.part` set, or any chapter of a radio serial (any run in `serials_index.json`), passes rules 1–6, the other parts and chapters that fail only rule 3 (level) or rule 6 (strong advisory) join the pool. Rules 2, 4 and 5 still apply. A serial's chosen run (§4.4) is picked from this wider pool, so one chapter's advisory no longer drops a run or cuts it short. Implemented as `withWholeSets` in `apps/kids/src/lib/pool.ts`.
+   - The parts keep their own advisories and "Ages N+" on their pages (decision 10: the note for parents still shows).
+   - For bands and the Gentle switch (§8.1, §8.2), every part of a `classification.part` set uses the most permissive `age_min` and advisory among the set's pool parts (`KItem.fAge`/`fAdv`, index fields `a`/`v`; `va` keeps the item's own advisory for the card's "i" mark), so a band that shows Part 1 also shows Part 2. Radio serial chapters are whole episodes and keep their own values.
+   - Other copies of a part (a second telling, a shorter version) get the set's chapter strip too, with previous and next pointing at the nearest other parts by number.
 
-Result on today's data: 1,035 items. Songs (3) are in the pool, reachable by search and direct link, and appear on no shelf (decision 5).
+Result on today's data: 1,035 items (1,034 on the export of 2026-12-21, where rule 7 admits one: *The Ohr HaChayim and the Mirror, Part 2*). Songs (3) are in the pool, reachable by search and direct link, and appear on no shelf (decision 5).
 
 **Files the kids' build consumes** (all produced by the shared export step, which has already dropped `hidden`, `source`, `quality`, `provenance`, `proposed_new_terms`, `identity_guesses`, `audience.privacy`):
 
