@@ -18,7 +18,7 @@
   "pipeline_flags": []
  },
  "display": {
-  "title": "The Hidden Broom Maker, Part 2",
+  "title": "The Mysterious Broom Maker, Part 2",
   "title_basis": "filename",
   "summary_short": "Reb Leib Sarah's sends the leader of Kobrin to spend Shabbos with a poor broom maker deep in the forest, a hidden tzaddik whose prayers cancel the poritz's cruel decree.",
   "summary_long": "The storyteller opens with a story the Rebbe told for Parshas Vayeitzei: young Yisroel, later the Ruzhiner Rebbe, would ask Rashi's questions before seeing Rashi, but on Yaakov's dream of angels going up and down he asked nothing, explaining with a smile that in a dream strange things happen. Then the story continues. The new poritz of Kobrin demands years of back rent from the Jews and will cancel it only if they join his rebellion against the Russian Czar; Reb Leib Sarah's refuses, since Jews pray for the peace of their government. Instead he secretly sends Binyamin, the community leader, to spend Shabbos in the forest with Reb Yaakov, a poor broom maker who reads slowly from an old siddur. At night Binyamin hears heavenly zemiros and sees the hut blazing with light. After Havdalah Reb Yaakov announces that the decree is cancelled. Back in Kobrin, Binyamin learns that Russian soldiers arrested the poritz on Shabbos morning, and months later the governor reveals that the Czar has given the town's land to the Jews as a gift.",
@@ -49,9 +49,9 @@
   ],
   "standalone": "needs_context",
   "part": {
-   "set_key": "the-hidden-broom-maker",
+   "set_key": "the-mysterious-broom-maker",
    "part_number": 2,
-   "of": null
+   "of": 2
   },
   "date": {
    "gregorian": null,
@@ -189,6 +189,20 @@
    "evidence": "content",
    "confidence": 0.9,
    "note": "Same story, another telling: 'The Mysterious Broom Maker' (Stories), told by Rabbi Chaim Levi Goldstein."
+  },
+  {
+   "type": "part_of_set",
+   "target_id": "fc369dd53b",
+   "evidence": "filename",
+   "confidence": 0.95,
+   "note": "Part 1: 'The mysterious broom maker 1'."
+  },
+  {
+   "type": "continues",
+   "target_id": "fc369dd53b",
+   "evidence": "content",
+   "confidence": 0.95,
+   "note": "Part 1 ends with the poritz's demand refused and 'plan B ... to be continued next week'; Part 2 continues with the broom maker."
   }
  ],
  "language": {
@@ -233,7 +247,6 @@
    "audience": "high"
   },
   "needs_human_review": [
-   "Part 1 of 'Broommaker' is not in this batch; link the parts in pass 2.",
    "No opening song; series assigned from narrator and format. Confirm."
   ],
   "method": "llm",

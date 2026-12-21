@@ -20,9 +20,9 @@ const m = getModel();
 describe("kid pool (§9)", () => {
   it("has the expected size and kinds (criterion 1, recomputed)", () => {
     expect(m.counts).toMatchObject({
-      pool: 1033,
+      pool: 1034,
       show: 411,
-      story: 310,
+      story: 311,
       short: 298,
       event: 11,
       song: 3,
@@ -40,15 +40,25 @@ describe("kid pool (§9)", () => {
         it.classification.content_type,
       );
       expect(it.derived.preferred_copy).toBe(true);
-      expect(it.audience.advisories.some((a) => a.severity === "strong")).toBe(false);
     }
+    // Strong advisories come in only as a part of a set with another part in the pool (rule 7,
+    // owner 2026-12-21: "If you can see 1 part, you can see all").
+    const strong = m.pool.filter((k) =>
+      k.item.audience.advisories.some((a) => a.severity === "strong"),
+    );
+    expect(strong.map((k) => k.id)).toEqual(["541d613537"]);
+    for (const k of strong) expect(m.chapterOf.get(k.id)).toBeTruthy();
   });
 
-  it("matches poolReason over the whole export; the 'hide' item is not in the export", () => {
+  it("matches poolReason plus whole sets over the whole export; the 'hide' item is not in the export", () => {
     const ids = new Set(loadCatalog().map((c) => c.id));
     expect(ids.size).toBe(1183);
     const inPool = [...ids].filter((id) => poolReason(loadItem(id)) === null);
-    expect(new Set(inPool)).toEqual(m.poolIds);
+    const added = [...m.poolIds].filter((id) => !inPool.includes(id));
+    expect(inPool.every((id) => m.poolIds.has(id))).toBe(true);
+    // Rule 7 admits only parts whose sole bars are level or strong_advisory.
+    for (const id of added)
+      expect(["level", "strong_advisory"]).toContain(poolReason(loadItem(id)));
   });
 
   it("the index record of every pool item carries only kid-safe fields", () => {
@@ -72,10 +82,11 @@ describe("kid pool (§9)", () => {
       "p",
       "js",
       "cl", // 1 when an AI-improved copy exists (docs/design/ai-audio.md)
+      "va", // the item's own advisory code when its set shares a gentler one for bands
     ]);
     for (const r of m.index.items)
       for (const key of Object.keys(r)) expect(allowed.has(key)).toBe(true);
-    expect(m.index.items).toHaveLength(1033);
+    expect(m.index.items).toHaveLength(1034);
   });
 });
 
@@ -156,26 +167,26 @@ const EXPECTED: Record<string, [number, number]> = {
   "topics:baal-shem-tov": [116, 42],
   "topics:rebbeim": [220, 120],
   "topics:tzaddikim": [78, 47],
-  "topics:torah-heroes": [147, 41],
+  "topics:torah-heroes": [148, 42],
   "topics:hashem-is-watching": [233, 96],
-  "topics:miracles": [142, 70],
+  "topics:miracles": [143, 71],
   "topics:kindness": [249, 63],
   "topics:being-my-best": [265, 87],
   "topics:davening-and-brachos": [216, 60],
   "topics:learning-torah": [221, 44],
   "topics:shabbos-and-mitzvos": [188, 42],
   "topics:moshiach": [279, 48],
-  "topics:brave-jews": [95, 45],
+  "topics:brave-jews": [96, 46],
   "topics:family-and-home": [61, 15],
   "topics:hashems-world": [36, 3],
   "topics:tzivos-hashem": [294, 12],
-  "midos:trusting-hashem": [477, 164],
+  "midos:trusting-hashem": [478, 165],
   "midos:loving-every-jew": [288, 68],
   "midos:kindness-and-giving": [261, 85],
   "midos:being-happy": [287, 72],
   "midos:saying-thank-you": [143, 39],
   "midos:respect": [123, 23],
-  "midos:telling-the-truth": [91, 37],
+  "midos:telling-the-truth": [92, 38],
   "midos:being-brave": [182, 80],
   "midos:listening-to-hashem": [229, 91],
   "midos:trying-my-hardest": [206, 61],
@@ -184,17 +195,17 @@ const EXPECTED: Record<string, [number, number]> = {
   "midos:kind-words-and-peace": [89, 38],
   "mitzvos:tzedakah": [346, 65],
   "mitzvos:davening-and-tehillim": [343, 97],
-  "mitzvos:brachos": [143, 42],
+  "mitzvos:brachos": [144, 43],
   "mitzvos:welcoming-guests": [111, 40],
   "mitzvos:shabbos": [177, 34],
   "mitzvos:honouring-parents": [93, 25],
   "mitzvos:helping-others": [248, 82],
   "mitzvos:teshuvah": [143, 47],
   "mitzvos:twelve-pesukim": [85, 6],
-  "mitzvos:good-morning-mitzvos": [65, 30],
+  "mitzvos:good-morning-mitzvos": [66, 31],
   "mitzvos:mezuzah": [44, 11],
   "mitzvos:tefillin-tzitzis-yarmulke": [41, 27],
-  "mitzvos:kosher": [24, 12],
+  "mitzvos:kosher": [25, 13],
   "mitzvos:shul-and-seforim": [52, 7],
   "mitzvos:sharing-yiddishkeit": [126, 30],
   "calendar:rosh-hashanah-yom-kippur": [130, 28],

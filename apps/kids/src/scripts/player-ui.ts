@@ -13,7 +13,7 @@ import {
 } from "@goldstein/player";
 import type { KidChapter } from "../lib/chapters.ts";
 import { clock } from "../lib/kinds.ts";
-import { groupInfo } from "../lib/queue.ts";
+import { groupInfo, nextPartToAppend } from "../lib/queue.ts";
 import { cardHtml, coverPath, escapeHtml } from "../lib/records.ts";
 import type { PlayRequest } from "../lib/tracks.ts";
 import { type ItemExtra, loadExtra, loadIndex, recIn } from "./data.ts";
@@ -93,24 +93,15 @@ export class KidsPlayer {
   async play(req: PlayRequest): Promise<void> {
     if (req.tracks.length === 0) return;
     this.hideError();
-    const state = this.player.state();
-    let queue: Track[];
-    let index: number;
-    if (req.mode === "single" && state.index >= 0) {
-      const rest = state.queue.slice(state.index + 1);
-      queue = [...req.tracks, ...rest].slice(0, MAX_QUEUE);
-      index = req.index ?? 0;
-      if (req.source) this.source = req.source;
-    } else {
-      queue = req.tracks.slice(0, MAX_QUEUE);
-      index = req.index ?? 0;
-      this.source = req.source ?? "";
-    }
+    // Play always replaces the queue: what plays next is what this request queues, plus the
+    // story's next part when it has one (appendNextPart).
+    const queue = req.tracks.slice(0, MAX_QUEUE);
+    const index = req.index ?? 0;
+    this.source = req.source ?? "";
     this.player.stopAfterCurrent(false);
     // A whole edition playlist plays as one HLS stream when it has one (docs/design/hls.md §6). The
     // stream's offsets cover every item, so it is used only when the queue was not cut short.
-    this.stream =
-      req.mode === "replace" && queue.length === req.tracks.length ? (req.stream ?? null) : null;
+    this.stream = queue.length === req.tracks.length ? (req.stream ?? null) : null;
     if (this.stream) {
       const t = queue[index];
       const at = req.at === undefined || !t ? undefined : req.at - (t.start_sec ?? 0);
@@ -125,20 +116,6 @@ export class KidsPlayer {
       void this.player.play();
     }
     this.persist();
-  }
-
-  /** "Play next": after the current item (or start playing when idle). */
-  async playNext(track: Track): Promise<void> {
-    const s = this.player.state();
-    if (s.index < 0) {
-      await this.play({ tracks: [track], mode: "replace" });
-      return;
-    }
-    const q = [...s.queue];
-    q.splice(s.index + 1, 0, track);
-    await this.player.setQueue(q.slice(0, MAX_QUEUE), s.index);
-    this.persist();
-    this.toast("Added: plays next");
   }
 
   /** Seek within the current item when it is `id`, else start `id` there. */
@@ -403,9 +380,28 @@ export class KidsPlayer {
       if (this.extraFor !== t.id) return;
       this.extra = x;
       this.renderTicks(t);
+      if (x) void this.appendNextPart(t, x);
     });
     this.renderTicks(t);
     void this.setArtwork(t);
+  }
+
+  /**
+   * A story with a next part runs on into it: when `t` is the last queued track, its next part joins
+   * the end of the queue. setQueue keeps the current track playing, so ending it, Next and the
+   * lock-screen Next all move into the next part; the chain stops at the last part.
+   */
+  private async appendNextPart(t: Track, x: ItemExtra): Promise<void> {
+    if (!x.n) return;
+    const ix = await loadIndex();
+    if (this.extraFor !== t.id) return;
+    const s = this.player.state();
+    if (s.queue[s.index]?.id !== t.id) return;
+    const add = nextPartToAppend(s.queue, s.index, s.mode, x.n, ix.byId.get(x.n), S.getVariant());
+    if (!add) return;
+    await this.player.setQueue([...s.queue, add], s.index);
+    this.persist();
+    this.renderQueue(this.player.state());
   }
 
   private renderHeart(): void {
@@ -441,13 +437,6 @@ export class KidsPlayer {
       if (c.style === "story") i.className = "story";
       box.append(i);
     }
-    const prevBtn = $<HTMLButtonElement>(this.root, "[data-p-prev-ch]");
-    const nextBtn = $<HTMLButtonElement>(this.root, "[data-p-next-ch]");
-    const inRange = this.chaptersInRange(t).length;
-    if (prevBtn) prevBtn.disabled = inRange < 2 && this.player.state().index <= 0;
-    if (nextBtn)
-      nextBtn.disabled =
-        inRange < 2 && this.player.state().index >= this.player.state().queue.length - 1;
   }
 
   private chaptersInRange(t: Track): KidChapter[] {
@@ -460,9 +449,22 @@ export class KidsPlayer {
     const el = $(this.root, "[data-p-chapter]");
     if (!el) return;
     const abs = (t.start_sec ?? 0) + s.position;
-    const cur = [...this.chaptersInRange(t)].reverse().find((c) => c.s <= abs + 0.5);
+    const list = this.chaptersInRange(t);
+    const cur = [...list].reverse().find((c) => c.s <= abs + 0.5);
     const text = cur ? cur.label : "";
     if (el.textContent !== text) el.textContent = text;
+    // Runs on every render, so the buttons follow the position and the queue (a next part that
+    // joins the queue enables Next). The same tests as chapterJump.
+    const prevBtn = $<HTMLButtonElement>(this.root, "[data-p-prev-ch]");
+    const nextBtn = $<HTMLButtonElement>(this.root, "[data-p-next-ch]");
+    if (prevBtn) {
+      const off = list.length < 2 && s.index <= 0;
+      if (prevBtn.disabled !== off) prevBtn.disabled = off;
+    }
+    if (nextBtn) {
+      const off = !list.some((c) => c.s > abs + 1) && s.index >= s.queue.length - 1;
+      if (nextBtn.disabled !== off) nextBtn.disabled = off;
+    }
   }
 
   private chapterJump(dir: 1 | -1): void {

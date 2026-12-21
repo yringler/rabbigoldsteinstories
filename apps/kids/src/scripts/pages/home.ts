@@ -64,7 +64,7 @@ export async function initHome(root: HTMLElement, rerender: boolean): Promise<vo
     const by = sotd.b === undefined ? "" : ` · Told by ${BYLINE_NAMES[sotd.b]}`;
     const req = JSON.stringify({
       tracks: [recTrack(sotd)],
-      mode: "single",
+      mode: "replace",
       source: "Story of the Day",
     });
     box.outerHTML =
@@ -219,7 +219,7 @@ export async function initHome(root: HTMLElement, rerender: boolean): Promise<vo
     btn.addEventListener("click", () => {
       const r = surprise(ix.list, S.getVariant());
       if (!r) return;
-      void window.kidsPlayer?.play({ tracks: [recTrack(r)], mode: "single", source: "Surprise!" });
+      void window.kidsPlayer?.play({ tracks: [recTrack(r)], mode: "replace", source: "Surprise!" });
       window.kidsPlayer?.toast(`Surprise! ${r.t}`);
     });
   }

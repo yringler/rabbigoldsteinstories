@@ -2,8 +2,12 @@
  * A queue entry may be one piece of a chapter: a story split by other segments is queued as several
  * ranges of the same recording, labelled with the same `album` ("Chapter 3"). These helpers count
  * chapters rather than tracks and measure progress over the whole chapter. Browser-safe, pure.
+ * `nextPartToAppend` decides when a story's next part joins the end of the queue.
  */
 import type { Track } from "@goldstein/player";
+import { type Variant, inVariant } from "./kinds.ts";
+import type { Rec } from "./records.ts";
+import { recTrack } from "./tracks.ts";
 
 /** Tracks with the same key, next to each other in the queue, are one chapter. */
 export const groupKey = (t: Track): string =>
@@ -56,4 +60,25 @@ export function groupInfo(
     dur += l;
   }
   return { n, of, pos, dur, last: index === end };
+}
+
+/**
+ * The next part to add to the end of the queue, so a story with a next part (`ItemExtra.n`) runs
+ * on into it (docs/sites/kids.md §7). Only when the current track is the last one queued, the
+ * player is on separate MP3s (a playlist's HLS stream has a fixed timeline), the next part is in
+ * the index and in the child's variant, and it is not queued yet (which also stops loops).
+ * The chain ends at the last part, whose `n` is null.
+ */
+export function nextPartToAppend(
+  queue: readonly Track[],
+  index: number,
+  mode: "queue" | "stream",
+  n: string | null,
+  rec: Rec | undefined,
+  variant: Variant,
+): Track | null {
+  if (!n || index < 0 || index !== queue.length - 1 || mode === "stream") return null;
+  if (!rec || rec.id !== n || !inVariant(rec.a, rec.v, variant)) return null;
+  if (queue.some((t) => t.id === n)) return null;
+  return recTrack(rec);
 }

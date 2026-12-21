@@ -62,6 +62,11 @@
    "precision": "day",
    "basis": "folder_or_sibling",
    "note": "Inherits the air date of episode 359 (a815fbd757). Episode: Consistent with the audio: candle lighting 'this coming Friday, January the 13th'."
+  },
+  "part": {
+   "set_key": "morning-routine",
+   "part_number": 2,
+   "of": 3
   }
  },
  "audience": {
@@ -122,6 +127,13 @@
    "evidence": "text_overlap",
    "confidence": 0.65,
    "note": "Text matches episode 517 (176-500 s) at 0.71 containment; likely a re-air."
+  },
+  {
+   "type": "part_of_set",
+   "target_id": "c338cdf4f3",
+   "evidence": "filename",
+   "confidence": 0.95,
+   "note": "Part 3: 'Morning Routine-3 360'."
   }
  ],
  "language": {

@@ -27,7 +27,7 @@ const id = String(Astro.params.id);
 const k = m.items.get(id) as KItem;
 const it = k.item;
 const track = trackOf(k);
-const single: PlayRequest = { tracks: [track], mode: "single" };
+const single: PlayRequest = { tracks: [track], mode: "replace" };
 const showJump = k.kind === "show" && k.jump !== null && k.jump > it.content_start_sec + 5;
 
 // Tags: hero tiles first, then midos, holiday, topic (max 8), only tiles that exist on this site.
@@ -65,7 +65,7 @@ const parent = clip ? m.items.get(clip.target_id) : undefined;
 const parentReq: PlayRequest | null = parent
   ? {
       tracks: [trackOf(parent)],
-      mode: "single",
+      mode: "replace",
       at: clip?.offset_sec ?? parent.item.content_start_sec,
     }
   : null;
@@ -76,6 +76,13 @@ const chLabel = ch
     ? `${chWord}s ${ch.ns.join(" and ")} of ${ch.of}`
     : `${chWord} ${ch.n} of ${ch.of}`
   : "";
+// "Part 2" / "Next chapter" in the actions row: the same test as the player's next part
+// (pages/kids/item/[id].json.ts), so the link and the auto-continue agree.
+const nextPart = ch?.next && m.poolIds.has(ch.next) ? ch.next : null;
+const nextPartLabel =
+  ch?.type === "set" && nextPart
+    ? `Part ${m.chapterOf.get(nextPart)?.n ?? ch.n + 1}`
+    : "Next chapter";
 const others = (m.otherVersions.get(id) ?? [])
   .map((x) => m.items.get(x))
   .filter((x): x is KItem => Boolean(x));
@@ -135,8 +142,8 @@ const contentEndsEarly = it.content_end_sec < it.duration_sec - 1;
   <article
     class="item"
     data-init="listen"
-    data-age={k.age}
-    data-adv={k.adv}
+    data-age={k.fAge}
+    data-adv={k.fAdv}
     data-pool={k.inPool ? "1" : undefined}
   >
     <div class="banner" data-band-banner hidden>
@@ -200,10 +207,12 @@ const contentEndsEarly = it.content_end_sec < it.duration_sec - 1;
               </button>
             )
           }
-          <button type="button" class="act" data-play-next={JSON.stringify(track)}>
-            <Fragment set:html={ui("play-next", "", 28)} />
-            <span>Play next</span>
-          </button>
+          {nextPart && (
+            <a class="act" href={itemPath(nextPart)}>
+              <Fragment set:html={ui("right", "", 28)} />
+              <span>{nextPartLabel}</span>
+            </a>
+          )}
           <button type="button" class="act" data-share hidden>
             <Fragment set:html={ui("share", "", 28)} />
             <span>Share</span>
@@ -488,6 +497,7 @@ const contentEndsEarly = it.content_end_sec < it.duration_sec - 1;
     background: var(--card);
     font-weight: 700;
     color: var(--ink);
+    text-decoration: none;
   }
   .act[hidden] {
     display: none;

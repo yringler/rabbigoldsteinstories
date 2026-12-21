@@ -3,7 +3,6 @@
  * Global behaviour uses event delegation on document, so nothing needs rebinding after navigation;
  * per-page code runs on astro:page-load.
  */
-import type { Track } from "@goldstein/player";
 import { navigate } from "astro:transitions/client";
 import { BAND_INFO, type Band } from "../lib/kinds.ts";
 import type { PlayRequest } from "../lib/tracks.ts";
@@ -110,12 +109,6 @@ document.addEventListener("click", (e) => {
     const req = parse<PlayRequest>(seek.dataset["seekPlay"]);
     const id = seek.dataset["seekId"];
     if (req && id) void kp()?.seekOrPlay(id, Number(seek.dataset["seek"]), req);
-    return;
-  }
-  const next = t.closest<HTMLElement>("[data-play-next]");
-  if (next) {
-    const track = parse<Track>(next.dataset["playNext"]);
-    if (track) void kp()?.playNext(track);
     return;
   }
   const fav = t.closest<HTMLElement>("[data-fav]");

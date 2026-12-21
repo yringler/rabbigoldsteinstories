@@ -61,6 +61,11 @@
    "precision": "day",
    "basis": "folder_or_sibling",
    "note": "Inherits the air date of episode 358 (e5af19b792). Episode: Consistent with the audio: candle lighting 'this coming Friday, January 6th'."
+  },
+  "part": {
+   "set_key": "morning-routine",
+   "part_number": 1,
+   "of": 3
   }
  },
  "audience": {
@@ -124,6 +129,13 @@
    "evidence": "content",
    "confidence": 0.6,
    "note": "First step of the morning-routine talks; 'Morning Routine-1 358' continues with Modeh Ani and negel vasser."
+  },
+  {
+   "type": "part_of_set",
+   "target_id": "c338cdf4f3",
+   "evidence": "filename",
+   "confidence": 0.95,
+   "note": "Part 3: 'Morning Routine-3 360'."
   }
  ],
  "language": {

@@ -46,8 +46,12 @@ export function recTrack(r: Rec): Track {
 export interface PlayRequest {
   tracks: Track[];
   index?: number;
-  /** replace: the queue becomes `tracks` (serials, playlists, Play all). single: replace the current item, keep the rest. */
-  mode: "replace" | "single";
+  /**
+   * The queue becomes `tracks` (a story, a serial, a playlist, Play all); the player then adds a
+   * story's next part at the end (docs/sites/kids.md §7). The only mode since "single", which kept
+   * the old queue's tail, was dropped.
+   */
+  mode: "replace";
   /** Shown above the player ("Chapter stories: The Lost Letter"). */
   source?: string;
   /** Start the first track here (seconds from file start), e.g. "Jump to the story" or a clip's place in its episode. */
